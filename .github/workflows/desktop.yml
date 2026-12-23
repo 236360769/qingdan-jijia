@@ -21,7 +21,7 @@ jobs:
           - os: windows-latest
             artifact: qingdan-jijia-windows-x64
             builder: --win nsis zip --x64
-          - os: macos-15
+          - os: macos-26
             artifact: qingdan-jijia-macos-arm64
             builder: --mac zip --arm64
           - os: macos-15-intel
