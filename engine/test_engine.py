@@ -43,6 +43,25 @@ class EngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 import_library_xlsx(path)
 
+    def test_gsp_version_19_round_trip(self):
+        from gsp_writer import write_gsp
+        from gsp_reader import parse_gsp
+        parsed = {"tables": [{
+            "database": "BusinessDB", "namespace": "FBFX", "name": "BQItem",
+            "schema": [
+                {"name": "Code", "caption": "编码", "kind": 0, "data_type": 0, "type_flag": 0,
+                 "base_attributes": ["", "编码", "", "", ""]},
+                {"name": "Quantity", "caption": "量", "kind": 0, "data_type": 8, "type_flag": 0,
+                 "base_attributes": ["", "量", "", "", ""]},
+            ],
+            "rows": [{"Code": "011601001001", "Quantity": 52.02}],
+        }], "errors": [], "coverage": {"status": "complete", "model_version": 19}}
+        again = parse_gsp(write_gsp(parsed))
+        self.assertEqual(again["coverage"]["model_version"], 19)
+        self.assertEqual(again["coverage"]["status"], "complete")
+        self.assertEqual(again["tables"][0]["rows"][0]["Code"], "011601001001")
+        self.assertAlmostEqual(again["tables"][0]["rows"][0]["Quantity"], 52.02)
+
     def test_export_stays_in_output_dir(self):
         project = new_project("../outside/escape", "T-2")
         self.assertNotIn("..", project["name"])

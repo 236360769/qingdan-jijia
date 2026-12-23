@@ -15,7 +15,7 @@ type Unit = {
   id: string; name: string; vatRatio: number; chapters: Chapter[]; measures: Measure[]; others: Other[];
   resources: Resource[]; fees: Record<string, number>;
 };
-type Project = { name: string; code: string; total: number; priced: boolean; libraryName: string; units: Unit[] };
+type Project = { name: string; code: string; total: number; priced: boolean; libraryName: string; format?: string; units: Unit[] };
 type Library = { name: string; demo: boolean; bills: { code: string; name: string; unit: string; spec: string; chapter: string }[]; norms: { code: string; name: string; unit: string; chapter: string }[] };
 
 const tabs = ["工程概况", "分部分项", "措施项目", "其他项目", "人材机汇总", "费用汇总"] as const;
@@ -127,10 +127,10 @@ export function Workbench() {
         <Input value={newName} onChange={(e) => setNewName(e.target.value)} className="h-8 w-40 bg-white text-slate-800" />
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => post({ action: "new", name: newName, code: "GC-001" })}>新建</Button>
         <label className="inline-flex h-8 cursor-pointer items-center rounded-md bg-white px-3 text-slate-800">
-          打开 GBQ7
-          <input type="file" accept=".GBQ7,.gbq7" className="hidden" onChange={(e) => e.target.files?.[0] && upload("/api/project", e.target.files[0])} />
+          打开 GBQ6 / GBQ7
+          <input type="file" accept=".GBQ6,.gbq6,.GBQ7,.gbq7" className="hidden" onChange={(e) => e.target.files?.[0] && upload("/api/project", e.target.files[0])} />
         </label>
-        <Button size="sm" variant="secondary" disabled={!project || busy} onClick={() => download("gbq7", `${project?.name || "工程"}.GBQ7`)}>保存 GBQ7</Button>
+        <Button size="sm" variant="secondary" disabled={!project || busy} onClick={() => download("gbq7", `${project?.name || "工程"}.${project?.format === "GBQ6" ? "GBQ6" : "GBQ7"}`)}>保存 {project?.format === "GBQ6" ? "GBQ6" : "GBQ7"}</Button>
         <Button size="sm" variant="secondary" disabled={!project || busy} onClick={() => download("report", "报表式.xlsx")}>导出报表</Button>
         <Button size="sm" variant="secondary" disabled={!project || busy} onClick={() => download("data", "数据簿.xlsx")}>导出数据</Button>
         <label className="inline-flex h-8 cursor-pointer items-center rounded-md bg-white px-3 text-slate-800">
@@ -146,7 +146,7 @@ export function Workbench() {
       {!project ? (
         <div className="m-auto max-w-lg rounded-lg border bg-white p-6 shadow-sm">
           <h1 className="text-lg font-semibold">打开或新建计价工程</h1>
-          <p className="mt-2 text-slate-600">可导入广联达 .GBQ7，或新建工程后从清单库、定额库编制。当前库：{library?.name || "演示库"}{library?.demo ? "（演示）" : ""}。</p>
+          <p className="mt-2 text-slate-600">可打开广联达 .GBQ6 或 .GBQ7，也可以新建工程后从清单库、定额库编制。当前库：{library?.name || "演示库"}{library?.demo ? "（演示）" : ""}。</p>
         </div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[220px_1fr]">

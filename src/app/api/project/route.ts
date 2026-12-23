@@ -17,12 +17,17 @@ export async function POST(request: Request) {
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) {
-      return withSessionCookie(Response.json({ ok: false, error: "请选择 .GBQ7 文件" }, { status: 400 }), id);
+      return withSessionCookie(Response.json({ ok: false, error: "请选择 .GBQ6 或 .GBQ7 文件" }, { status: 400 }), id);
     }
     if (uploadTooLarge(request, file, MAX_GBQ7_BYTES)) {
-      return withSessionCookie(Response.json({ ok: false, error: "GBQ7 文件超过 80 MB" }, { status: 413 }), id);
+      return withSessionCookie(Response.json({ ok: false, error: "工程文件超过 80 MB" }, { status: 413 }), id);
     }
-    const dest = path.resolve(dir, "upload.GBQ7");
+    const lower = file.name.toLowerCase();
+    const ext = lower.endsWith(".gbq6") ? "GBQ6" : lower.endsWith(".gbq7") ? "GBQ7" : "";
+    if (!ext) {
+      return withSessionCookie(Response.json({ ok: false, error: "请选择 .GBQ6 或 .GBQ7 文件" }, { status: 400 }), id);
+    }
+    const dest = path.resolve(dir, `upload.${ext}`);
     if (!dest.startsWith(dir + path.sep)) {
       return withSessionCookie(Response.json({ ok: false, error: "上传路径无效" }, { status: 400 }), id);
     }

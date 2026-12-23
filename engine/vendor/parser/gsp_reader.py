@@ -244,13 +244,16 @@ def parse_gsp(data: bytes, max_decoded=256 * 1024 * 1024, max_records=1000000):
             raise GSPError("Unsupported GSP file signature")
         version = _u32(data, 14)
         result["coverage"]["model_version"] = version
-        if version != 21:
+        extra = {19: 15, 20: 16, 21: 17}.get(version)
+        if extra is None:
             result["coverage"]["status"] = "unsupported"
-            raise GSPError(f"Unsupported GSP model version {version}; only version 21 is validated")
+            raise GSPError(
+                f"Unsupported GSP model version {version}; versions 19, 20 and 21 are validated"
+            )
         if len(data) < 148 or _u32(data, 18) != len(data):
             raise GSPError("GSP declared file length does not match member bytes")
         stage = "model_info"
-        model, first_used = _decode_envelope(data[34:], 17, MASK_MODEL, budget)
+        model, first_used = _decode_envelope(data[34:], extra, MASK_MODEL, budget)
         databases = read_model_info(model)
         base = 34 + first_used
         result["coverage"]["expected_tables"] = sum(len(d["tables"]) for d in databases)

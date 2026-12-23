@@ -66,6 +66,8 @@ def new_project(name="新建工程", code="GC-001"):
         "priced": False,
         "units": [unit],
         "libraryName": "演示库",
+        "format": "GBQ7",
+        "gspVersion": 21,
     }
     return recalc(project)
 
@@ -80,6 +82,9 @@ def _native_rows(parsed, ns, table):
 def project_from_gbq7(path: Path) -> dict:
     native = read_gbq7(path)
     if native["errors"]:
+        text = str(native["errors"][0])
+        if "version 11" in text or "model version 11" in text:
+            raise NativeReadError("这份 GBQ6 的内部模型是第 11 版，当前能打开第 19、20、21 版。较新的 GBQ6 可以打开，这一份还不行。")
         raise NativeReadError("解析未完整: %s" % native["errors"][0])
     model = Model(native["parsed"], native)
     units = []
@@ -172,6 +177,9 @@ def project_from_gbq7(path: Path) -> dict:
         "units": units,
         "libraryName": "演示库",
         "nativeMeta": native.get("metadata") or {},
+        "format": "GBQ6" if path.suffix.lower() == ".gbq6" else "GBQ7",
+        "gspVersion": next((item.get("coverage", {}).get("model_version") for item in native["parsed"].values()), 21),
+        "_bid": native["parsed"].get("GSPFiles/Bid.GSP"),
     }
     return recalc(project)
 
@@ -303,17 +311,21 @@ def save_gbq7(project, dest: Path, source: Path | None = None):
             for info in z.infolist():
                 if not info.is_dir():
                     members[info.filename] = z.read(info)
-    members["GSPFiles/Bid.GSP"] = write_gsp(_bid_parsed(project))
+    bid = project.get("_bid") or _bid_parsed(project)
+    if not project.get("_bid"):
+        bid.setdefault("coverage", {})["model_version"] = project.get("gspVersion") or 21
+    members["GSPFiles/Bid.GSP"] = write_gsp(bid)
     for i, unit in enumerate(project["units"], 1):
         member = unit.get("member") or ("GSPFiles/GBQ_%d.GSP" % i)
         parsed = unit.get("_native") or _tables_for_unit(unit)
         # Drop tables the writer cannot encode only if schema missing.
         members[member] = write_gsp(parsed)
         unit["member"] = member
+    file_version = "6" if project.get("format") == "GBQ6" else "7"
     overview = (
-        "[General]\r\nVersion=7\r\nSP=0\r\nRegion=\r\nDescription=%s\r\n"
+        "[General]\r\nVersion=%s\r\nSP=0\r\nRegion=\r\nDescription=%s\r\n"
         "ProjectAmount=%s\r\nGBQFileType=1\r\n"
-        % (project["name"], project.get("total") or 0)
+        % (file_version, project["name"], project.get("total") or 0)
     )
     members["Overview.ini"] = overview.encode("utf-8")
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -334,6 +346,7 @@ def public_project(project):
     for unit in out["units"]:
         unit.pop("_native", None)
     out.pop("sourcePath", None)
+    out.pop("_bid", None)
     return out
 
 

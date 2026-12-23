@@ -228,6 +228,17 @@ def _schema_tables_from_parsed(parsed: dict) -> dict[str, list[dict]]:
     return grouped
 
 
+def _model_version(parsed: dict) -> int:
+    version = int((parsed.get("coverage") or {}).get("model_version") or 21)
+    if version not in (19, 20, 21):
+        raise GSPWriteError("不支持写回 GSP 版本 %s" % version)
+    return version
+
+
+def _model_extra(version: int) -> int:
+    return {19: 15, 20: 16, 21: 17}[version]
+
+
 def write_gsp(parsed: dict) -> bytes:
     """Rebuild a GSP member from a parse_gsp() result."""
     if parsed.get("errors") and parsed.get("coverage", {}).get("status") not in ("complete", "partial"):
@@ -269,8 +280,10 @@ def write_gsp(parsed: dict) -> bytes:
             })
         dummy_dbs.append({"name": db_name, "raw_metadata": [0, 0, 0, 0], "tables": dummy_tables})
 
+    version = _model_version(parsed)
+    extra = _model_extra(version)
     model_plain = encode_model_info(dummy_dbs)
-    envelope = encode_envelope(model_plain, 17, MASK_MODEL)
+    envelope = encode_envelope(model_plain, extra, MASK_MODEL)
     base = 34 + len(envelope)
 
     # Layout schemas then data blocks.
@@ -316,7 +329,7 @@ def write_gsp(parsed: dict) -> bytes:
         final_dbs.append({"name": db_name, "raw_metadata": meta, "tables": out_tables})
 
     model_plain = encode_model_info(final_dbs)
-    envelope = encode_envelope(model_plain, 17, MASK_MODEL)
+    envelope = encode_envelope(model_plain, extra, MASK_MODEL)
     new_base = 34 + len(envelope)
     if new_base != base:
         # Offset integers are fixed width, but zlib size can still change.
@@ -358,12 +371,12 @@ def write_gsp(parsed: dict) -> bytes:
                 })
             final_dbs.append({"name": db_name, "raw_metadata": meta, "tables": out_tables})
         model_plain = encode_model_info(final_dbs)
-        envelope = encode_envelope(model_plain, 17, MASK_MODEL)
+        envelope = encode_envelope(model_plain, extra, MASK_MODEL)
         if 34 + len(envelope) != base:
             raise GSPWriteError("模型信息长度在回写偏移后仍不稳定")
 
     header = bytearray(b"\x0dGSPModel File")
-    header += _u32(21)
+    header += _u32(version)
     total = 34 + len(envelope) + len(body)
     header += _u32(total)
     header += b"\x00" * (34 - len(header))

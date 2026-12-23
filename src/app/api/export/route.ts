@@ -14,10 +14,17 @@ export async function POST(request: Request) {
       return withSessionCookie(Response.json(result.data, { status: 400 }), id);
     }
     const bytes = await readFile(dest);
+    let ext = "GBQ7";
+    try {
+      const project = JSON.parse(await readFile(path.join(dir, "project.json"), "utf8")) as { format?: string };
+      if (project.format === "GBQ6") ext = "GBQ6";
+    } catch {
+      ext = "GBQ7";
+    }
     return withSessionCookie(new Response(bytes, {
       headers: {
         "Content-Type": "application/octet-stream",
-        "Content-Disposition": "attachment; filename=\"project.GBQ7\"",
+        "Content-Disposition": `attachment; filename="project.${ext}"`,
       },
     }), id);
   }
