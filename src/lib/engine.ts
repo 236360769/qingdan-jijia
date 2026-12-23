@@ -33,6 +33,14 @@ export function uploadTooLarge(request: Request, file: File, limit: number) {
   return false;
 }
 
+export async function readUploadForm(request: Request) {
+  try {
+    return await request.formData();
+  } catch {
+    return null;
+  }
+}
+
 export function refuseCrossSite(request: Request) {
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") {
@@ -71,11 +79,14 @@ export function runEngine(args: string[]) {
       child.kill();
       reject(new Error("计价引擎超时"));
     }, ENGINE_TIMEOUT_MS);
+    // Decode as a stream. chunk.toString() breaks a Chinese character when its UTF-8 bytes span two chunks.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
-      out += chunk.toString();
+      out += chunk;
     });
     child.stderr.on("data", (chunk) => {
-      err += chunk.toString();
+      err += chunk;
     });
     child.on("error", (error) => {
       clearTimeout(timer);

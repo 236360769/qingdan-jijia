@@ -52,9 +52,9 @@ def _read_overview(z, names):
 def read_gbq7(path, scope="root", cache_json=None):
     path = Path(path).expanduser().resolve()
     if not path.is_file():
-        raise NativeReadError("输入文件不存在: %s" % path)
+        raise NativeReadError("输入文件不存在")
     if not zipfile.is_zipfile(path):
-        raise NativeReadError("不是有效的 GBQ6/GBQ7（ZIP 容器）文件: %s" % path)
+        raise NativeReadError("不是有效的 GBQ6/GBQ7 文件")
 
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     size = path.stat().st_size

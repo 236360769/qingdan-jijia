@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { MAX_GBQ7_BYTES, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
+import { MAX_GBQ7_BYTES, readUploadForm, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
 
 export async function GET() {
   const { id, dir } = await sessionDir();
@@ -14,7 +14,10 @@ export async function POST(request: Request) {
   const { id, dir } = await sessionDir();
   const contentType = request.headers.get("content-type") || "";
   if (contentType.includes("multipart/form-data")) {
-    const form = await request.formData();
+    const form = await readUploadForm(request);
+    if (!form) {
+      return withSessionCookie(Response.json({ ok: false, error: "请选择 .GBQ6 或 .GBQ7 文件" }, { status: 400 }), id);
+    }
     const file = form.get("file");
     if (!(file instanceof File)) {
       return withSessionCookie(Response.json({ ok: false, error: "请选择 .GBQ6 或 .GBQ7 文件" }, { status: 400 }), id);

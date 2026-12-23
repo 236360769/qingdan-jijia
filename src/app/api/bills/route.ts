@@ -1,12 +1,15 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { MAX_LIBRARY_BYTES, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
+import { MAX_LIBRARY_BYTES, readUploadForm, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
 
 export async function POST(request: Request) {
   const blocked = refuseCrossSite(request);
   if (blocked) return blocked;
   const { id, dir } = await sessionDir();
-  const form = await request.formData();
+  const form = await readUploadForm(request);
+  if (!form) {
+    return withSessionCookie(Response.json({ ok: false, error: "请选择清单 Excel" }, { status: 400 }), id);
+  }
   const file = form.get("file");
   if (!(file instanceof File)) {
     return withSessionCookie(Response.json({ ok: false, error: "请选择清单 Excel" }, { status: 400 }), id);

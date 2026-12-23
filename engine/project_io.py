@@ -573,13 +573,20 @@ def reuse_pricing(project, source, item_id=None, unit_id=None):
                 copied += 1
                 for res in donor.get("_resources") or []:
                     pass
-        # Bring donor resource prices into this unit when the code is new.
-        known = {r["code"] for r in unit["resources"]}
-        for src_unit in (source or project).get("units") or []:
-            for res in src_unit.get("resources") or []:
-                if res["code"] not in known:
-                    unit["resources"].append(deepcopy(res))
-                    known.add(res["code"])
+        # Reusing from another project must bring that project's market prices.
+        # A new unit already has demo prices, so copying only missing codes leaves the reused rate wrong.
+        source_units = (source or project).get("units") or []
+        matched = next((src for src in source_units if src.get("name") == unit.get("name")), None)
+        donor_resources = (matched or (source_units[0] if source_units else {})).get("resources") or []
+        existing = {res["code"]: res for res in unit["resources"]}
+        for res in donor_resources:
+            current = existing.get(res["code"])
+            if current is None:
+                copied_res = deepcopy(res)
+                unit["resources"].append(copied_res)
+                existing[res["code"]] = copied_res
+            elif source is not project and "price" in res:
+                current["price"] = res["price"]
     if copied == 0:
         raise ValueError("没有找到可复用的相同编码清单")
     project["priced"] = True

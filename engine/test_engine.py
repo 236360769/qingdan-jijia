@@ -7,7 +7,7 @@ from pathlib import Path
 from export_book import export_workbooks
 from library import demo_library, import_library_xlsx, write_library_template
 from pricing import recalc
-from project_io import mutate, new_project, project_from_gbq7, save_gbq7
+from project_io import mutate, new_project, project_from_gbq7, reuse_pricing, save_gbq7
 
 
 class EngineTests(unittest.TestCase):
@@ -100,6 +100,32 @@ class EngineTests(unittest.TestCase):
         second = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["code"] == "010401001002")
         self.assertEqual(second["norms"][0]["code"], "4-1")
         self.assertAlmostEqual(second["amount"], 991.58, places=2)
+        source = new_project("源工程", "S-1")
+        source_unit = source["units"][0]
+        source = mutate(source, lib, {
+            "type": "add_item", "unitId": source_unit["id"], "chapterId": source_unit["chapters"][0]["id"],
+            "bill": lib["bills"][1], "qty": 10,
+        })
+        source_item = next(it for c in source["units"][0]["chapters"] for it in c["items"])
+        source = mutate(source, lib, {
+            "type": "apply_norm", "unitId": source_unit["id"], "itemId": source_item["id"], "normCode": "4-1",
+        })
+        source = mutate(source, lib, {
+            "type": "update_resource", "unitId": source_unit["id"], "code": "R001", "price": 200,
+        })
+        source_item = next(it for c in source["units"][0]["chapters"] for it in c["items"])
+        target = new_project("目标工程", "T-4")
+        target_unit = target["units"][0]
+        target = mutate(target, lib, {
+            "type": "add_item", "unitId": target_unit["id"], "chapterId": target_unit["chapters"][0]["id"],
+            "bill": lib["bills"][1], "qty": 10,
+        })
+        target = reuse_pricing(target, source)
+        reused = next(it for c in target["units"][0]["chapters"] for it in c["items"])
+        labor = next(row for row in target["units"][0]["resources"] if row["code"] == "R001")
+        self.assertEqual(labor["price"], 200)
+        self.assertAlmostEqual(reused["rate"], source_item["rate"], places=2)
+        self.assertAlmostEqual(reused["amount"], source_item["amount"], places=2)
         project = mutate(project, lib, {"type": "update_fees", "unitId": unit["id"], "overheadRatio": 10, "profitRatio": 5})
         item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == first["id"])
         # 人工 1687.50，管理费 168.75，利润 84.38，直接费 4957.90
