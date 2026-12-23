@@ -48,5 +48,9 @@ export async function POST(request: Request) {
     ]);
     return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
   }
+  if (body.action === "undo" || body.action === "redo") {
+    const result = await runEngine([body.action, "--session", dir]);
+    return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
+  }
   return withSessionCookie(Response.json({ ok: false, error: "未知操作" }, { status: 400 }), id);
 }

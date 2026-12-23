@@ -10,6 +10,7 @@ from pathlib import Path
 from gbq_native import NativeReadError, read_gbq7
 from gbq_model import Model
 from gsp_writer import GSPWriteError, write_gsp
+from checks import project_checks
 from library import demo_library
 from pricing import attach_norm, apply_library_price, recalc
 
@@ -27,6 +28,8 @@ def _blank_unit(name, member):
         "name": name,
         "member": member,
         "vatRatio": 9,
+        "overheadRatio": 0,
+        "profitRatio": 0,
         "chapters": [],
         "measures": [
             {"id": "M0", "kind": "title", "code": "", "name": "措施项目", "style": "", "qty": 0, "rate": 0, "ratio": 0, "amount": 0},
@@ -72,6 +75,47 @@ def new_project(name="新建工程", code="GC-001"):
     return recalc(project)
 
 
+def _native_measure(parsed, measure_id):
+    table = _native_rows(parsed, "CSXM", "MeasureItem")
+    if not table or measure_id is None:
+        return None
+    for row in table.get("rows") or []:
+        if str(row.get("MeasureItemID")) == str(measure_id):
+            return row
+    return None
+
+
+def _norms_for_item(parsed, bqitem_id):
+    norms = _native_rows(parsed, "FBFX", "NormItem")
+    details = _native_rows(parsed, "FBFX", "LMMDetail")
+    resources = _native_rows(parsed, "", "Resource")
+    if not norms or bqitem_id is None:
+        return []
+    code_by_id = {row.get("ResID"): row.get("Code") for row in (resources or {}).get("rows") or []}
+    lines = {}
+    for row in (details or {}).get("rows") or []:
+        lines.setdefault(row.get("NormItemID"), []).append({
+            "code": code_by_id.get(row.get("ResID")) or "",
+            "usage": float(row.get("Usage") or 0),
+        })
+    out = []
+    for row in norms.get("rows") or []:
+        if str(row.get("BQItemID")) != str(bqitem_id) or not row.get("Code"):
+            continue
+        resources_of = [line for line in lines.get(row.get("NormItemID"), []) if line["code"]]
+        out.append({
+            "id": str(row.get("NormItemID")),
+            "code": row.get("Code") or "",
+            "name": row.get("Description") or "",
+            "unit": row.get("Unit") or "",
+            "qty": float(row.get("Quantity") or 0),
+            "rate": float(row.get("Rate") or 0),
+            "amount": float(row.get("Amount") or 0),
+            "resources": resources_of,
+        })
+    return out
+
+
 def _native_rows(parsed, ns, table):
     for t in parsed.get("tables") or []:
         if t.get("database") == "BusinessDB" and (t.get("namespace") or "") == ns and t.get("name") == table:
@@ -102,6 +146,7 @@ def project_from_gbq7(path: Path) -> dict:
                 "unit": r.get("unit") or "",
                 "price": float(r.get("market_rate") or r.get("budget_rate") or 0),
                 "kind": r.get("cost_type") or "材料",
+                "qty": float(r.get("quantity") or 0),
             })
         if not unit["resources"]:
             unit["resources"] = deepcopy(demo_library()["resources"])
@@ -126,7 +171,7 @@ def project_from_gbq7(path: Path) -> dict:
                 "qty": item.get("quantity") or 0,
                 "rate": float(raw.get("Rate") or 0),
                 "amount": float(raw.get("Amount") or 0),
-                "norms": [],
+                "norms": _norms_for_item(parsed, item.get("bqitem_id")),
             })
         unit["chapters"] = chapters
         measures = []
@@ -140,8 +185,8 @@ def project_from_gbq7(path: Path) -> dict:
                 "base": "A",
                 "ratio": float(m.get("rate") or 0),
                 "qty": float(m.get("quantity") or 0),
-                "rate": 0,
-                "amount": 0,
+                "rate": float((_native_measure(parsed, m.get("id")) or {}).get("Rate") or 0),
+                "amount": float((_native_measure(parsed, m.get("id")) or {}).get("Amount") or 0),
                 "safe": "安全" in (m.get("name") or ""),
             })
         if measures:
@@ -347,7 +392,86 @@ def public_project(project):
         unit.pop("_native", None)
     out.pop("sourcePath", None)
     out.pop("_bid", None)
+    out["checks"] = project_checks(project)
+    out["resources"] = project_resources(project)
     return out
+
+
+def project_resources(project):
+    merged = {}
+    for unit in project.get("units") or []:
+        for res in unit.get("resources") or []:
+            row = merged.get(res["code"])
+            if row is None:
+                row = {
+                    "code": res["code"], "name": res.get("name") or "", "spec": res.get("spec") or "",
+                    "unit": res.get("unit") or "", "kind": res.get("kind") or "材料",
+                    "price": float(res.get("price") or 0), "qty": 0.0, "amount": 0.0,
+                }
+                merged[res["code"]] = row
+            row["qty"] = round(row["qty"] + float(res.get("qty") or 0), 4)
+            row["amount"] = round(row["amount"] + float(res.get("amount") or 0), 2)
+            row["price"] = float(res.get("price") or 0)
+    return sorted(merged.values(), key=lambda row: (row["kind"], row["code"]))
+
+
+def _code_key(code):
+    digits = "".join(ch for ch in str(code or "") if ch.isdigit())
+    return digits[:9]
+
+
+def reuse_pricing(project, source, item_id=None, unit_id=None):
+    """Copy quota composition onto bills with the same 9-digit code."""
+    donors = []
+    if item_id:
+        unit, chapter, item = find_item(project, unit_id, item_id)
+        donors.append(item)
+        targets = [project]
+    else:
+        targets = [project]
+        for unit in source.get("units") or []:
+            for chapter in unit.get("chapters") or []:
+                donors.extend(chapter.get("items") or [])
+    by_code = {}
+    by_key = {}
+    for item in donors:
+        if not (item.get("norms") or float(item.get("rate") or 0)):
+            continue
+        by_code.setdefault(str(item.get("code") or ""), item)
+        key = _code_key(item.get("code"))
+        if key:
+            by_key.setdefault(key, item)
+    copied = 0
+    for unit in project["units"]:
+        for chapter in unit["chapters"]:
+            for item in chapter["items"]:
+                if item_id and str(item["id"]) == str(item_id):
+                    continue
+                if item.get("norms") or float(item.get("rate") or 0):
+                    continue
+                donor = by_code.get(str(item.get("code") or "")) or by_key.get(_code_key(item.get("code")))
+                if not donor:
+                    continue
+                item["norms"] = deepcopy(donor.get("norms") or [])
+                for norm in item["norms"]:
+                    norm["qty"] = float(item.get("qty") or 0)
+                if not item["norms"]:
+                    item["rate"] = float(donor.get("rate") or 0)
+                copied += 1
+                for res in donor.get("_resources") or []:
+                    pass
+        # Bring donor resource prices into this unit when the code is new.
+        known = {r["code"] for r in unit["resources"]}
+        for src_unit in (source or project).get("units") or []:
+            for res in src_unit.get("resources") or []:
+                if res["code"] not in known:
+                    unit["resources"].append(deepcopy(res))
+                    known.add(res["code"])
+    if copied == 0:
+        raise ValueError("没有找到可复用的相同编码清单")
+    project["priced"] = True
+    project["reuseCount"] = copied
+    return recalc(project)
 
 
 def find_item(project, unit_id, item_id):
@@ -428,6 +552,43 @@ def mutate(project, library, action: dict):
                     row["amount"] = float(action["amount"])
                 if "name" in action:
                     row["name"] = action["name"]
+        project["priced"] = True
+    elif kind == "reuse_item":
+        return reuse_pricing(project, project, action.get("itemId"), action.get("unitId"))
+    elif kind == "adjust_prices":
+        factor = float(action.get("factor") or 0)
+        if factor <= 0:
+            raise ValueError("调价系数必须大于 0")
+        kind_name = action.get("kind") or "全部"
+        changed = 0
+        for unit in project["units"]:
+            for res in unit["resources"]:
+                if kind_name not in ("全部", res.get("kind")):
+                    continue
+                res["price"] = round(float(res.get("price") or 0) * factor, 4)
+                changed += 1
+        if not changed:
+            raise ValueError("没有可调整的人材机")
+        project["priced"] = True
+    elif kind == "update_project_resource":
+        price = float(action.get("price") or 0)
+        found = False
+        for unit in project["units"]:
+            for res in unit["resources"]:
+                if res["code"] == action.get("code"):
+                    res["price"] = price
+                    found = True
+        if not found:
+            raise ValueError("未找到人材机")
+        project["priced"] = True
+    elif kind == "update_fees":
+        unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
+        for key in ("vatRatio", "overheadRatio", "profitRatio"):
+            if key in action:
+                value = float(action[key])
+                if value < 0:
+                    raise ValueError("费率不能为负数")
+                unit[key] = value
         project["priced"] = True
     elif kind == "add_unit":
         n = len(project["units"]) + 1

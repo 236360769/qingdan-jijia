@@ -50,26 +50,38 @@ def recalc_unit(unit):
         for item in chapter["items"]:
             item_qty = qty(item.get("qty"))
             norms = item.get("norms") or []
-            if norms:
-                combined = 0.0
+            if norms and any(norm.get("resources") for norm in norms):
                 labor = material = machine = 0.0
                 for norm in norms:
                     rate, n_labor, n_mat, n_mach = norm_rate(norm, resources_by_code)
                     norm["rate"] = rate
                     norm["amount"] = money(rate * qty(norm.get("qty")))
-                    combined += norm["amount"]
                     nq = qty(norm.get("qty"))
                     labor += n_labor * nq
                     material += n_mat * nq
                     machine += n_mach * nq
+                base = labor + machine
+                overhead = base * qty(unit.get("overheadRatio")) / 100.0
+                profit = base * qty(unit.get("profitRatio")) / 100.0
+                combined = labor + material + machine + overhead + profit
                 item["amount"] = money(combined)
                 item["rate"] = money(combined / item_qty) if item_qty else 0.0
                 item["labor"] = money(labor)
                 item["material"] = money(material)
                 item["machine"] = money(machine)
+                item["overhead"] = money(overhead)
+                item["profit"] = money(profit)
+            elif norms:
+                item["rate"] = money(item.get("rate"))
+                item["amount"] = money(item["rate"] * item_qty)
             else:
                 item["rate"] = money(item.get("rate"))
                 item["amount"] = money(item["rate"] * item_qty)
+                item["labor"] = money(item.get("labor"))
+                item["material"] = money(item.get("material"))
+                item["machine"] = money(item.get("machine"))
+                item["overhead"] = money(item.get("overhead"))
+                item["profit"] = money(item.get("profit"))
             chapter_amount += item["amount"]
         chapter["amount"] = money(chapter_amount)
         section_amount += chapter["amount"]
@@ -109,7 +121,28 @@ def recalc_unit(unit):
         "vatRatio": vat_ratio,
         "total": money(total),
     }
+    _rollup_resources(unit)
     return unit
+
+
+def _rollup_resources(unit):
+    used = {}
+    priced_from_norms = False
+    for chapter in unit["chapters"]:
+        for item in chapter["items"]:
+            for norm in item.get("norms") or []:
+                if not norm.get("resources"):
+                    continue
+                priced_from_norms = True
+                nq = qty(norm.get("qty"))
+                for line in norm["resources"]:
+                    used[line["code"]] = used.get(line["code"], 0.0) + nq * qty(line.get("usage"))
+    for res in unit["resources"]:
+        if priced_from_norms:
+            res["qty"] = round(used.get(res["code"], 0.0), 4)
+        else:
+            res["qty"] = qty(res.get("qty"))
+        res["amount"] = money(qty(res.get("qty")) * qty(res.get("price")))
 
 
 def recalc(project):

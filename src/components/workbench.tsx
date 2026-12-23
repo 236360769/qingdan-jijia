@@ -1,24 +1,30 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 
-type Resource = { code: string; name: string; spec?: string; unit?: string; price: number; kind?: string };
+type Resource = { code: string; name: string; spec?: string; unit?: string; price: number; kind?: string; qty?: number; amount?: number };
 type Norm = { id: string; code: string; name: string; unit?: string; qty: number; rate: number; amount: number; resources: { code: string; usage: number }[] };
-type Item = { id: string; code: string; name: string; spec: string; unit: string; qty: number; rate: number; amount: number; norms: Norm[] };
+type Item = {
+  id: string; code: string; name: string; spec: string; unit: string; qty: number; rate: number; amount: number; norms: Norm[];
+  labor?: number; material?: number; machine?: number; overhead?: number; profit?: number;
+};
 type Chapter = { id: string; name: string; amount?: number; items: Item[] };
 type Measure = { id: string; kind: string; code: string; name: string; style: string; ratio: number; qty: number; rate: number; amount: number };
 type Other = { id: string; name: string; amount: number; remark?: string };
 type Unit = {
-  id: string; name: string; vatRatio: number; chapters: Chapter[]; measures: Measure[]; others: Other[];
-  resources: Resource[]; fees: Record<string, number>;
+  id: string; name: string; vatRatio: number; overheadRatio?: number; profitRatio?: number;
+  chapters: Chapter[]; measures: Measure[]; others: Other[]; resources: Resource[]; fees: Record<string, number>;
 };
-type Project = { name: string; code: string; total: number; priced: boolean; libraryName: string; format?: string; units: Unit[] };
+type Check = { unitId: string; unitName: string; itemId: string; code: string; name: string; chapter: string; kind: string; detail: string };
+type Project = {
+  name: string; code: string; total: number; priced: boolean; libraryName: string; format?: string;
+  units: Unit[]; checks?: Check[]; resources?: Resource[];
+};
 type Library = { name: string; demo: boolean; bills: { code: string; name: string; unit: string; spec: string; chapter: string }[]; norms: { code: string; name: string; unit: string; chapter: string }[] };
 
-const tabs = ["工程概况", "分部分项", "措施项目", "其他项目", "人材机汇总", "费用汇总"] as const;
+const tabs = ["分部分项", "措施项目", "其他项目", "人材机汇总", "费用汇总", "项目人材机", "编制检查"] as const;
 
 function money(n: number | undefined) {
   return (n || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -32,8 +38,15 @@ export function Workbench() {
   const [itemId, setItemId] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState("示范住宅工程");
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [factor, setFactor] = useState("1");
+  const [priceKind, setPriceKind] = useState("全部");
+  const [libraryOpen, setLibraryOpen] = useState(true);
+  const applyRef = useRef<(data: { ok?: boolean; error?: string; project?: Project | null; library?: Library; canUndo?: boolean; canRedo?: boolean; reuseCount?: number }) => Promise<void>>(async () => {});
 
   const unit = project?.units.find((u) => u.id === unitId) || project?.units[0];
   const item = useMemo(() => {
@@ -45,18 +58,31 @@ export function Workbench() {
     return null;
   }, [unit, itemId]);
 
-  async function apply(data: { ok?: boolean; error?: string; project?: Project | null; library?: Library }) {
+  async function apply(data: { ok?: boolean; error?: string; project?: Project | null; library?: Library; canUndo?: boolean; canRedo?: boolean; reuseCount?: number }) {
     if (!data.ok) {
       setError(data.error || "操作失败");
       return;
     }
     setError("");
-    if (data.project !== undefined) setProject(data.project);
+    if (data.project !== undefined) {
+      setProject(data.project);
+      if (data.project?.name) setNewName(data.project.name);
+      const ids = new Set((data.project?.units || []).flatMap((u) => u.chapters.flatMap((c) => c.items.map((row) => row.id))));
+      const replaced = !project || data.project?.name !== project.name || data.project?.units.length !== project.units.length;
+      if (replaced || (itemId && !ids.has(itemId))) setItemId("");
+    }
     if (data.library) setLibrary(data.library);
+    if (typeof data.canUndo === "boolean") setCanUndo(data.canUndo);
+    if (typeof data.canRedo === "boolean") setCanRedo(data.canRedo);
+    if (data.reuseCount) setNotice(`已复用 ${data.reuseCount} 条清单的组价`);
     if (data.project?.units[0] && !data.project.units.some((u) => u.id === unitId)) {
       setUnitId(data.project.units[0].id);
     }
   }
+
+  useEffect(() => {
+    applyRef.current = apply;
+  });
 
   useEffect(() => {
     fetch("/api/project").then((r) => r.json()).then((data) => {
@@ -66,12 +92,33 @@ export function Workbench() {
       }
       setProject(data.project ?? null);
       if (data.library) setLibrary(data.library);
+      setCanUndo(Boolean(data.canUndo));
+      setCanRedo(Boolean(data.canRedo));
+      if (data.project?.name) setNewName(data.project.name);
       if (data.project?.units?.[0]) setUnitId(data.project.units[0].id);
     }).catch(() => setError("无法连接计价引擎"));
   }, []);
 
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y")) {
+        event.preventDefault();
+        const action = event.key.toLowerCase() === "y" || event.shiftKey ? "redo" : "undo";
+        void fetch("/api/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) })
+          .then((res) => res.json())
+          .then((data) => { void applyRef.current(data); })
+          .catch(() => setError("请求失败"));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   async function post(body: unknown) {
     setBusy(true);
+    setNotice("");
     try {
       const res = await fetch("/api/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       await apply(await res.json());
@@ -84,6 +131,7 @@ export function Workbench() {
 
   async function upload(url: string, file: File) {
     setBusy(true);
+    setNotice("");
     const form = new FormData();
     form.set("file", file);
     try {
@@ -117,204 +165,321 @@ export function Workbench() {
     }
   }
 
+  function locate(check: Check) {
+    setUnitId(check.unitId);
+    setItemId(check.itemId);
+    setTab("分部分项");
+  }
+
   const bills = (library?.bills || []).filter((b) => !query || b.code.includes(query) || b.name.includes(query));
   const norms = (library?.norms || []).filter((n) => !query || n.code.includes(query) || n.name.includes(query));
+  const checks = project?.checks || [];
 
   return (
-    <div className="flex h-dvh flex-col bg-[#e8edf2] text-[13px] text-slate-800">
-      <header className="flex flex-wrap items-center gap-2 border-b border-[#c5d0dc] bg-[#1f4e79] px-3 py-2 text-white">
-        <div className="mr-3 font-semibold tracking-wide">清单计价</div>
-        <Input value={newName} onChange={(e) => setNewName(e.target.value)} className="h-8 w-40 bg-white text-slate-800" />
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => post({ action: "new", name: newName, code: "GC-001" })}>新建</Button>
-        <label className="inline-flex h-8 cursor-pointer items-center rounded-md bg-white px-3 text-slate-800">
-          打开 GBQ6 / GBQ7
-          <input type="file" accept=".GBQ6,.gbq6,.GBQ7,.gbq7" className="hidden" onChange={(e) => e.target.files?.[0] && upload("/api/project", e.target.files[0])} />
-        </label>
-        <Button size="sm" variant="secondary" disabled={!project || busy} onClick={() => download("gbq7", `${project?.name || "工程"}.${project?.format === "GBQ6" ? "GBQ6" : "GBQ7"}`)}>保存 {project?.format === "GBQ6" ? "GBQ6" : "GBQ7"}</Button>
-        <Button size="sm" variant="secondary" disabled={!project || busy} onClick={() => download("report", "报表式.xlsx")}>导出报表</Button>
-        <Button size="sm" variant="secondary" disabled={!project || busy} onClick={() => download("data", "数据簿.xlsx")}>导出数据</Button>
-        <label className="inline-flex h-8 cursor-pointer items-center rounded-md bg-white px-3 text-slate-800">
-          导入清单定额库
-          <input type="file" accept=".xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && upload("/api/library", e.target.files[0])} />
-        </label>
-        <a className="text-xs underline" href="/api/library-template">下载库模板</a>
-        <div className="ml-auto text-sm">造价 {money(project?.total)} 元</div>
+    <div className="flex h-dvh max-w-full flex-col overflow-x-hidden bg-[#e7edf3] text-[12px] text-slate-800">
+      <header className="flex min-h-11 flex-wrap items-center gap-3 bg-[#1a4f86] px-3 py-2 text-white">
+        <div className="text-[15px] font-semibold tracking-wide">清单计价</div>
+        <div className="hidden h-4 w-px bg-white/30 sm:block" />
+        <div className="min-w-0 flex-1 truncate text-[13px] text-white/90">{project ? project.name : "未打开工程"}</div>
+        <div className="shrink-0 text-[13px]">工程造价 <span className="ml-1 text-[15px] font-semibold">{money(project?.total)}</span> 元</div>
       </header>
 
-      {error && <div className="border-b border-red-200 bg-red-50 px-3 py-2 text-red-700">{error}</div>}
+      <div className="flex flex-wrap items-stretch gap-2 border-b border-[#c5d0dc] bg-[#f4f7fa] px-2 py-1.5">
+        <Ribbon title="文件">
+          <Input value={newName} onChange={(e) => setNewName(e.target.value)} className="h-7 w-36 bg-white" />
+          <Tool disabled={busy} onClick={() => post({ action: "new", name: newName, code: project?.code || "GC-001" })}>新建</Tool>
+          <FileTool label="打开" accept=".GBQ6,.gbq6,.GBQ7,.gbq7" disabled={busy} onFile={(file) => upload("/api/project", file)} />
+          <FileTool label="导入清单" accept=".xlsx" disabled={busy} onFile={(file) => upload("/api/bills", file)} />
+          <Tool disabled={!project || busy} onClick={() => download("gbq7", `${project?.name || "工程"}.${project?.format === "GBQ6" ? "GBQ6" : "GBQ7"}`)}>保存</Tool>
+          <Tool disabled={!project || busy} onClick={() => download("report", "报表式.xlsx")}>报表</Tool>
+          <Tool disabled={!project || busy} onClick={() => download("data", "数据簿.xlsx")}>数据</Tool>
+        </Ribbon>
+        <Ribbon title="编制">
+          <Tool disabled={!canUndo || busy} onClick={() => post({ action: "undo" })}>撤销</Tool>
+          <Tool disabled={!canRedo || busy} onClick={() => post({ action: "redo" })}>重做</Tool>
+          <Tool disabled={!item || busy} onClick={() => item && unit && post({ action: "mutate", mutate: { type: "delete_item", unitId: unit.id, itemId: item.id } })}>删除清单</Tool>
+        </Ribbon>
+        <Ribbon title="组价">
+          <Tool disabled={!item || busy} onClick={() => item && unit && post({ action: "mutate", mutate: { type: "reuse_item", unitId: unit.id, itemId: item.id } })}>复用到相同编码</Tool>
+          <FileTool label="从工程复用" accept=".GBQ6,.gbq6,.GBQ7,.gbq7" disabled={!project || busy} onFile={(file) => upload("/api/reuse", file)} />
+        </Ribbon>
+        <Ribbon title="库">
+          <FileTool label="导入定额库" accept=".xlsx" disabled={busy} onFile={(file) => upload("/api/library", file)} />
+          <a className="inline-flex h-7 items-center rounded border border-[#c5d0dc] bg-white px-2 text-slate-700" href="/api/library-template">库模板</a>
+          <Tool onClick={() => setLibraryOpen((v) => !v)}>{libraryOpen ? "收起查询" : "打开查询"}</Tool>
+        </Ribbon>
+      </div>
+
+      {error && <div className="border-b border-red-200 bg-red-50 px-3 py-1.5 text-red-700">{error}</div>}
+      {notice && <div className="border-b border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-800">{notice}</div>}
 
       {!project ? (
-        <div className="m-auto max-w-lg rounded-lg border bg-white p-6 shadow-sm">
-          <h1 className="text-lg font-semibold">打开或新建计价工程</h1>
-          <p className="mt-2 text-slate-600">可打开广联达 .GBQ6 或 .GBQ7，也可以新建工程后从清单库、定额库编制。当前库：{library?.name || "演示库"}{library?.demo ? "（演示）" : ""}。</p>
+        <div className="m-auto w-[min(520px,92vw)] rounded border border-[#c5d0dc] bg-white p-6 shadow-sm">
+          <h1 className="text-base font-semibold">打开、导入或新建计价工程</h1>
+          <p className="mt-2 leading-6 text-slate-600">可打开广联达 .GBQ6 / .GBQ7，也可导入招标清单 Excel，再套定额组价。当前库：{library?.name || "演示库"}{library?.demo ? "（演示）" : ""}。</p>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[220px_1fr]">
-          <aside className="overflow-auto border-r border-[#c5d0dc] bg-white p-2">
-            <div className="px-2 py-1 font-medium">{project.name}</div>
-            <div className="px-2 pb-2 text-xs text-slate-500">{project.code}</div>
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[210px_minmax(0,1fr)]">
+          <aside className="overflow-auto border-r border-[#c5d0dc] bg-white">
+            <div className="border-b border-[#e4ebf2] px-3 py-2">
+              <div className="text-[11px] text-slate-500">项目结构</div>
+              <div className="mt-1 font-medium leading-5">{project.name}</div>
+              <div className="text-[11px] text-slate-500">{project.code || "无编号"}</div>
+            </div>
             {project.units.map((u) => (
-              <button key={u.id} className={`mb-1 block w-full rounded px-2 py-1.5 text-left ${unit?.id === u.id ? "bg-[#d6e6f5]" : "hover:bg-slate-50"}`} onClick={() => { setUnitId(u.id); setItemId(""); }}>
-                {u.name}
-                <div className="text-xs text-slate-500">{money(u.fees?.total)} 元</div>
+              <button key={u.id} className={`block w-full border-b border-[#f0f3f6] px-3 py-2 text-left ${unit?.id === u.id ? "bg-[#d9e8f6]" : "hover:bg-[#f6f9fc]"}`} onClick={() => { setUnitId(u.id); setItemId(""); }}>
+                <div className="leading-5">{u.name}</div>
+                <div className="text-[11px] text-slate-500">{money(u.fees?.total)} 元</div>
               </button>
             ))}
-            <Button size="sm" variant="outline" className="mt-2 w-full" onClick={() => post({ action: "mutate", mutate: { type: "add_unit", name: `单位工程${project.units.length + 1}` } })}>新建单位工程</Button>
+            <div className="p-2">
+              <Button size="sm" variant="outline" className="h-7 w-full" onClick={() => post({ action: "mutate", mutate: { type: "add_unit", name: `单位工程${project.units.length + 1}` } })}>新建单位工程</Button>
+            </div>
           </aside>
 
           <main className="flex min-h-0 flex-col">
-            <div className="flex flex-wrap gap-1 border-b border-[#c5d0dc] bg-[#f7f9fb] px-2 py-1">
+            <div className="flex flex-wrap items-center gap-1 border-b border-[#c5d0dc] bg-white px-2">
               {tabs.map((name) => (
-                <button key={name} className={`rounded px-3 py-1 ${tab === name ? "bg-[#1f4e79] text-white" : "hover:bg-white"}`} onClick={() => setTab(name)}>{name}</button>
+                <button key={name} className={`border-b-2 px-3 py-2 ${tab === name ? "border-[#1a4f86] font-medium text-[#1a4f86]" : "border-transparent text-slate-600 hover:text-slate-900"}`} onClick={() => setTab(name)}>
+                  {name}{name === "编制检查" && checks.length ? ` ${checks.length}` : ""}
+                </button>
               ))}
-              <Badge variant="secondary" className="ml-auto">{library?.demo ? "演示库" : library?.name}</Badge>
+              <span className="ml-auto py-2 text-[11px] text-slate-500">{library?.demo ? "演示库" : library?.name}</span>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-auto p-2">
-              {tab === "工程概况" && unit && (
-                <div className="rounded border bg-white p-4">
-                  <div>单位工程：{unit.name}</div>
-                  <div className="mt-2">增值税率：{unit.vatRatio}%</div>
-                  <div className="mt-2">单位工程造价：{money(unit.fees?.total)} 元</div>
-                  <p className="mt-3 text-slate-500">无价清单打开后保持原工程量。套用定额或修改市场价后，费用按人材机含量重算。</p>
-                </div>
-              )}
-
-              {tab === "分部分项" && unit && (
-                <div className="grid gap-2 lg:grid-cols-[1fr_280px]">
-                    <div className="overflow-x-auto rounded border bg-white">
+            <div className={`grid min-h-0 flex-1 ${tab === "分部分项" && libraryOpen ? "lg:grid-cols-[minmax(0,1fr)_250px]" : ""}`}>
+              <div className="min-h-0 overflow-auto p-2">
+                {tab === "分部分项" && unit && (
+                  <div className="overflow-x-auto rounded border border-[#c5d0dc] bg-white">
                     <table className="w-full min-w-[760px] border-collapse">
-                      <thead className="bg-[#eef3f8] text-left">
-                        <tr>{["编码", "名称", "项目特征", "单位", "工程量", "综合单价", "合价"].map((h) => <th key={h} className="whitespace-nowrap border px-2 py-1 font-medium">{h}</th>)}</tr>
+                      <thead className="bg-[#e7eef5] text-left">
+                        <tr>{["编码", "名称", "项目特征", "单位", "工程量", "综合单价", "合价"].map((h) => <th key={h} className="whitespace-nowrap border border-[#d5dee8] px-2 py-1.5 font-medium">{h}</th>)}</tr>
                       </thead>
                       <tbody>
-                        {unit.chapters.map((chapter) => (
+                        {unit.chapters.filter((chapter) => chapter.items.length > 0).map((chapter) => (
                           <FragmentChapter key={chapter.id} chapter={chapter} itemId={itemId} onSelect={setItemId} onEdit={(id, patch) => post({ action: "mutate", mutate: { type: "update_item", unitId: unit.id, itemId: id, ...patch } })} />
                         ))}
                       </tbody>
                     </table>
-                    {unit.chapters.every((c) => c.items.length === 0) && <p className="p-4 text-slate-500">还没有清单。从右侧查询库，插入清单后再套定额。</p>}
+                    {unit.chapters.every((c) => c.items.length === 0) && <p className="p-4 text-slate-500">还没有清单。打开右侧查询库，双击插入后再套定额。</p>}
                   </div>
-                  <div className="rounded border bg-white p-2">
-                    <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="查询清单或定额" className="mb-2 h-8" />
-                    <div className="mb-1 text-xs font-medium text-slate-500">清单库</div>
-                    <div className="mb-2 max-h-40 overflow-auto">
-                      {bills.map((bill) => (
-                        <button key={bill.code} className="block w-full rounded px-1 py-1 text-left hover:bg-[#eef3f8]" onDoubleClick={() => post({ action: "mutate", mutate: { type: "add_item", unitId: unit.id, bill, qty: 1 } })}>
-                          {bill.code} {bill.name}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="mb-1 text-xs font-medium text-slate-500">定额库（先选中清单，再双击套用）</div>
-                    <div className="max-h-40 overflow-auto">
-                      {norms.map((norm) => (
-                        <button key={norm.code} className="block w-full rounded px-1 py-1 text-left hover:bg-[#eef3f8]" disabled={!item} onDoubleClick={() => item && post({ action: "mutate", mutate: { type: "apply_norm", unitId: unit.id, itemId: item.id, normCode: norm.code } })}>
-                          {norm.code} {norm.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
+                )}
 
-              {tab === "措施项目" && unit && (
-                <table className="w-full border-collapse rounded border bg-white">
-                  <thead className="bg-[#eef3f8]"><tr>{["编码", "名称", "费率%", "工程量", "单价", "金额"].map((h) => <th key={h} className="border px-2 py-1 text-left">{h}</th>)}</tr></thead>
-                  <tbody>
-                    {unit.measures.map((row) => (
-                      <tr key={row.id} className={row.kind === "title" ? "bg-slate-50 font-medium" : ""}>
-                        <td className="border px-2 py-1">{row.code}</td>
-                        <td className="border px-2 py-1">{row.name}</td>
-                        <td className="border px-2 py-1">{row.style === "rate" ? <input className="w-16" defaultValue={row.ratio} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, ratio: Number(e.target.value) } })} /> : ""}</td>
-                        <td className="border px-2 py-1">{row.style === "qty" ? <input className="w-16" defaultValue={row.qty} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, qty: Number(e.target.value) } })} /> : ""}</td>
-                        <td className="border px-2 py-1">{row.style === "qty" ? <input className="w-20" defaultValue={row.rate} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, rate: Number(e.target.value) } })} /> : ""}</td>
-                        <td className="border px-2 py-1 text-right">{money(row.amount)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-
-              {tab === "其他项目" && unit && (
-                <table className="w-full border-collapse bg-white">
-                  <thead className="bg-[#eef3f8]"><tr>{["名称", "金额", "备注"].map((h) => <th key={h} className="border px-2 py-1 text-left">{h}</th>)}</tr></thead>
-                  <tbody>
-                    {unit.others.map((row) => (
-                      <tr key={row.id}>
-                        <td className="border px-2 py-1">{row.name}</td>
-                        <td className="border px-2 py-1"><input className="w-28" defaultValue={row.amount} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_other", unitId: unit.id, id: row.id, amount: Number(e.target.value) } })} /></td>
-                        <td className="border px-2 py-1">{row.remark}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-
-              {tab === "人材机汇总" && unit && (
-                <table className="w-full border-collapse bg-white">
-                  <thead className="bg-[#eef3f8]"><tr>{["编码", "名称", "规格", "单位", "类别", "市场价"].map((h) => <th key={h} className="border px-2 py-1 text-left">{h}</th>)}</tr></thead>
-                  <tbody>
-                    {unit.resources.map((row) => (
-                      <tr key={row.code}>
-                        <td className="border px-2 py-1">{row.code}</td>
-                        <td className="border px-2 py-1">{row.name}</td>
-                        <td className="border px-2 py-1">{row.spec}</td>
-                        <td className="border px-2 py-1">{row.unit}</td>
-                        <td className="border px-2 py-1">{row.kind}</td>
-                        <td className="border px-2 py-1"><input className="w-24" defaultValue={row.price} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_resource", unitId: unit.id, code: row.code, price: Number(e.target.value) } })} /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-
-              {tab === "费用汇总" && unit && (
-                <table className="w-full max-w-xl border-collapse bg-white">
-                  <tbody>
-                    {[
-                      ["分部分项工程费", unit.fees?.section],
-                      ["措施项目费", unit.fees?.measure],
-                      ["其中安全文明施工", unit.fees?.safe],
-                      ["其他项目费", unit.fees?.other],
-                      ["税前工程造价", unit.fees?.pretax],
-                      ["增值税", unit.fees?.vat],
-                      ["单位工程造价", unit.fees?.total],
-                    ].map(([label, value]) => (
-                      <tr key={String(label)}><td className="border px-3 py-2">{label}</td><td className="border px-3 py-2 text-right">{money(Number(value))}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            {tab === "分部分项" && item && unit && (
-              <div className="max-h-40 overflow-auto border-t border-[#c5d0dc] bg-white p-2">
-                <div className="mb-1 font-medium">工料机与单价构成 · {item.code} {item.name}</div>
-                {item.norms.length === 0 ? <div className="text-slate-500">尚未套定额。综合单价 {money(item.rate)}，合价 {money(item.amount)}。</div> : (
-                  <table className="w-full border-collapse">
-                    <thead><tr>{["定额", "含量人材机", "工程量", "单价", "合价"].map((h) => <th key={h} className="border px-2 py-1 text-left">{h}</th>)}</tr></thead>
+                {tab === "措施项目" && unit && (
+                  <table className="w-full border-collapse rounded border border-[#c5d0dc] bg-white">
+                    <thead className="bg-[#e7eef5]"><tr>{["编码", "名称", "费率%", "工程量", "单价", "金额"].map((h) => <th key={h} className="border border-[#d5dee8] px-2 py-1.5 text-left">{h}</th>)}</tr></thead>
                     <tbody>
-                      {item.norms.map((norm) => (
-                        <tr key={norm.id}>
-                          <td className="border px-2 py-1">{norm.code} {norm.name}</td>
-                          <td className="border px-2 py-1">{norm.resources.map((r) => `${r.code}×${r.usage}`).join("，")}</td>
-                          <td className="border px-2 py-1">{norm.qty}</td>
-                          <td className="border px-2 py-1 text-right">{money(norm.rate)}</td>
-                          <td className="border px-2 py-1 text-right">{money(norm.amount)}</td>
+                      {unit.measures.map((row) => (
+                        <tr key={row.id} className={row.kind === "title" ? "bg-[#f4f7fa] font-medium" : ""}>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.code}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.name}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.style === "rate" ? <input key={`${row.id}-ratio-${row.ratio}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.ratio} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, ratio: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.style === "qty" ? <input key={`${row.id}-qty-${row.qty}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.qty} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, qty: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.style === "qty" ? <input key={`${row.id}-rate-${row.rate}`} className="h-6 w-20 border border-[#d5dee8] px-1" defaultValue={row.rate} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, rate: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.amount)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 )}
-                <div className="mt-1 flex gap-2">
-                  <Button size="sm" variant="outline" onClick={() => post({ action: "mutate", mutate: { type: "delete_item", unitId: unit.id, itemId: item.id } })}>删除清单</Button>
+
+                {tab === "其他项目" && unit && (
+                  <table className="w-full border-collapse bg-white">
+                    <thead className="bg-[#e7eef5]"><tr>{["名称", "金额", "备注"].map((h) => <th key={h} className="border border-[#d5dee8] px-2 py-1.5 text-left">{h}</th>)}</tr></thead>
+                    <tbody>
+                      {unit.others.map((row) => (
+                        <tr key={row.id}>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.name}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1"><input key={`${row.id}-${row.amount}`} className="h-6 w-28 border border-[#d5dee8] px-1" defaultValue={row.amount} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_other", unitId: unit.id, id: row.id, amount: Number(e.target.value) } })} /></td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.remark}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {tab === "人材机汇总" && unit && <ResourceTable rows={unit.resources} onPrice={(code, price) => post({ action: "mutate", mutate: { type: "update_resource", unitId: unit.id, code, price } })} />}
+
+                {tab === "费用汇总" && unit && (
+                  <div className="max-w-xl rounded border border-[#c5d0dc] bg-white">
+                    <table className="w-full border-collapse">
+                      <tbody>
+                        {[
+                          ["分部分项工程费", unit.fees?.section],
+                          ["措施项目费", unit.fees?.measure],
+                          ["其中安全文明施工", unit.fees?.safe],
+                          ["其他项目费", unit.fees?.other],
+                          ["税前工程造价", unit.fees?.pretax],
+                          ["增值税", unit.fees?.vat],
+                          ["单位工程造价", unit.fees?.total],
+                        ].map(([label, value]) => (
+                          <tr key={String(label)}><td className="border border-[#e4ebf2] px-3 py-2">{label}</td><td className="border border-[#e4ebf2] px-3 py-2 text-right">{money(Number(value))}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <div className="grid gap-2 border-t border-[#e4ebf2] p-3 sm:grid-cols-3">
+                      <RateField label="管理费率 %" value={unit.overheadRatio || 0} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, overheadRatio: value } })} />
+                      <RateField label="利润率 %" value={unit.profitRatio || 0} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, profitRatio: value } })} />
+                      <RateField label="增值税率 %" value={unit.vatRatio} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, vatRatio: value } })} />
+                    </div>
+                    <p className="px-3 pb-3 text-[11px] leading-5 text-slate-500">管理费和利润按人工费与机械费之和乘以费率，只计入已按人材机重算的清单。</p>
+                  </div>
+                )}
+
+                {tab === "项目人材机" && (
+                  <div>
+                    <div className="mb-2 flex flex-wrap items-center gap-2 rounded border border-[#c5d0dc] bg-white p-2">
+                      <span>统一调价</span>
+                      <select className="h-7 rounded border border-[#c5d0dc] bg-white px-2" value={priceKind} onChange={(e) => setPriceKind(e.target.value)}>
+                        {["全部", "人工", "材料", "机械"].map((name) => <option key={name}>{name}</option>)}
+                      </select>
+                      <Input value={factor} onChange={(e) => setFactor(e.target.value)} className="h-7 w-20 bg-white" />
+                      <Tool disabled={busy} onClick={() => post({ action: "mutate", mutate: { type: "adjust_prices", kind: priceKind, factor: Number(factor) } })}>按系数调整</Tool>
+                      <span className="text-slate-500">改市场价会同步到各单位工程并重算。</span>
+                    </div>
+                    <ResourceTable rows={project.resources || []} onPrice={(code, price) => post({ action: "mutate", mutate: { type: "update_project_resource", code, price } })} />
+                  </div>
+                )}
+
+                {tab === "编制检查" && (
+                  <div className="overflow-hidden rounded border border-[#c5d0dc] bg-white">
+                    {checks.length === 0 ? <p className="p-4 text-slate-500">没有发现未组价、工程量为零、单价为零或编码重复的清单。</p> : (
+                      <table className="w-full border-collapse">
+                        <thead className="bg-[#e7eef5]"><tr>{["问题", "单位工程", "编码", "名称", "说明"].map((h) => <th key={h} className="border border-[#d5dee8] px-2 py-1.5 text-left">{h}</th>)}</tr></thead>
+                        <tbody>
+                          {checks.map((row, index) => (
+                            <tr key={`${row.itemId}-${row.kind}-${index}`} className="cursor-pointer hover:bg-[#fff7e6]" onClick={() => locate(row)}>
+                              <td className="border border-[#e4ebf2] px-2 py-1">{row.kind}</td>
+                              <td className="border border-[#e4ebf2] px-2 py-1">{row.unitName}</td>
+                              <td className="border border-[#e4ebf2] px-2 py-1">{row.code}</td>
+                              <td className="border border-[#e4ebf2] px-2 py-1">{row.name}</td>
+                              <td className="border border-[#e4ebf2] px-2 py-1">{row.detail}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {tab === "分部分项" && libraryOpen && (
+                <aside className="min-h-0 overflow-auto border-l border-[#c5d0dc] bg-white p-2">
+                  <div className="mb-2 text-[11px] font-medium text-slate-500">查询窗口</div>
+                  <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="编码或名称" className="mb-2 h-7 bg-white" />
+                  <div className="mb-1 text-[11px] text-slate-500">清单库 · 双击插入</div>
+                  <div className="mb-3 max-h-48 overflow-auto rounded border border-[#e4ebf2]">
+                    {bills.map((bill) => (
+                      <button key={bill.code} className="block w-full border-b border-[#f0f3f6] px-2 py-1 text-left hover:bg-[#eef4fa]" onDoubleClick={() => unit && post({ action: "mutate", mutate: { type: "add_item", unitId: unit.id, bill, qty: 1 } })}>
+                        <span className="text-slate-500">{bill.code}</span> {bill.name}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mb-1 text-[11px] text-slate-500">定额库 · 先选清单再双击</div>
+                  <div className="max-h-48 overflow-auto rounded border border-[#e4ebf2]">
+                    {norms.map((norm) => (
+                      <button key={norm.code} className="block w-full border-b border-[#f0f3f6] px-2 py-1 text-left hover:bg-[#eef4fa] disabled:text-slate-400" disabled={!item} onDoubleClick={() => item && unit && post({ action: "mutate", mutate: { type: "apply_norm", unitId: unit.id, itemId: item.id, normCode: norm.code } })}>
+                        <span className="text-slate-500">{norm.code}</span> {norm.name}
+                      </button>
+                    ))}
+                  </div>
+                </aside>
+              )}
+            </div>
+
+            {tab === "分部分项" && item && unit && (
+              <div className="max-h-44 overflow-auto border-t border-[#c5d0dc] bg-white px-2 py-1.5">
+                <div className="mb-1 font-medium">单价构成 · {item.code} {item.name}</div>
+                <div className="mb-1 flex flex-wrap gap-3 text-slate-600">
+                  <span>人工 {money(item.labor)}</span>
+                  <span>材料 {money(item.material)}</span>
+                  <span>机械 {money(item.machine)}</span>
+                  <span>管理费 {money(item.overhead)}</span>
+                  <span>利润 {money(item.profit)}</span>
+                  <span>综合单价 {money(item.rate)}</span>
                 </div>
+                {item.norms.length === 0 ? <div className="text-slate-500">尚未套定额。综合单价 {money(item.rate)}，合价 {money(item.amount)}。</div> : (
+                  <table className="w-full border-collapse">
+                    <thead><tr>{["定额", "含量人材机", "工程量", "单价", "合价"].map((h) => <th key={h} className="border border-[#e4ebf2] px-2 py-1 text-left">{h}</th>)}</tr></thead>
+                    <tbody>
+                      {item.norms.map((norm) => (
+                        <tr key={norm.id}>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{norm.code} {norm.name}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{norm.resources.map((r) => `${r.code}×${r.usage}`).join("，")}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{norm.qty}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(norm.rate)}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(norm.amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
             )}
           </main>
         </div>
       )}
+
+      <footer className="flex h-7 items-center gap-4 border-t border-[#c5d0dc] bg-[#f4f7fa] px-3 text-[11px] text-slate-600">
+        <span>{unit ? unit.name : "未选择单位工程"}</span>
+        <span>清单 {unit ? unit.chapters.reduce((n, c) => n + c.items.length, 0) : 0} 条</span>
+        <span>检查 {checks.length} 项</span>
+        <span className="ml-auto">{busy ? "正在处理" : "就绪"}</span>
+      </footer>
     </div>
+  );
+}
+
+function Ribbon({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded border border-[#d5dee8] bg-white px-1.5 py-1 sm:w-auto">
+      <span className="mr-1 text-[11px] text-slate-400">{title}</span>
+      {children}
+    </div>
+  );
+}
+
+function Tool({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
+  return <button className="h-7 rounded border border-[#c5d0dc] bg-[#f8fafc] px-2 text-slate-700 hover:bg-[#eef4fa] disabled:opacity-40" disabled={disabled} onClick={onClick}>{children}</button>;
+}
+
+function FileTool({ label, accept, disabled, onFile }: { label: string; accept: string; disabled?: boolean; onFile: (file: File) => void }) {
+  return (
+    <label className={`inline-flex h-7 items-center rounded border border-[#c5d0dc] bg-[#f8fafc] px-2 text-slate-700 ${disabled ? "opacity-40" : "cursor-pointer hover:bg-[#eef4fa]"}`}>
+      {label}
+      <input type="file" accept={accept} className="hidden" disabled={disabled} onChange={(e) => { const file = e.target.files?.[0]; if (file) onFile(file); e.target.value = ""; }} />
+    </label>
+  );
+}
+
+function RateField({ label, value, onSave }: { label: string; value: number; onSave: (value: number) => void }) {
+  return (
+    <label className="block text-slate-600">
+      {label}
+      <input key={value} className="mt-1 h-7 w-full rounded border border-[#c5d0dc] px-2" defaultValue={value} onBlur={(e) => onSave(Number(e.target.value))} />
+    </label>
+  );
+}
+
+function ResourceTable({ rows, onPrice }: { rows: Resource[]; onPrice: (code: string, price: number) => void }) {
+  return (
+    <table className="w-full border-collapse bg-white">
+      <thead className="bg-[#e7eef5]"><tr>{["编码", "名称", "规格", "单位", "类别", "数量", "市场价", "合价"].map((h) => <th key={h} className="border border-[#d5dee8] px-2 py-1.5 text-left">{h}</th>)}</tr></thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.code}>
+            <td className="border border-[#e4ebf2] px-2 py-1">{row.code}</td>
+            <td className="border border-[#e4ebf2] px-2 py-1">{row.name}</td>
+            <td className="border border-[#e4ebf2] px-2 py-1">{row.spec}</td>
+            <td className="border border-[#e4ebf2] px-2 py-1">{row.unit}</td>
+            <td className="border border-[#e4ebf2] px-2 py-1">{row.kind}</td>
+            <td className="border border-[#e4ebf2] px-2 py-1 text-right">{row.qty || 0}</td>
+            <td className="border border-[#e4ebf2] px-2 py-1"><input key={`${row.code}-${row.price}`} className="h-6 w-24 border border-[#d5dee8] px-1" defaultValue={row.price} onBlur={(e) => onPrice(row.code, Number(e.target.value))} /></td>
+            <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.amount)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -324,16 +489,16 @@ function FragmentChapter({ chapter, itemId, onSelect, onEdit }: {
 }) {
   return (
     <>
-      <tr className="bg-[#f4f7fa] font-medium"><td className="border px-2 py-1" colSpan={7}>{chapter.name}</td></tr>
+      <tr className="bg-[#f3f7fb] font-medium"><td className="border border-[#e4ebf2] px-2 py-1" colSpan={7}>{chapter.name}<span className="ml-2 font-normal text-slate-500">{money(chapter.amount)}</span></td></tr>
       {chapter.items.map((row) => (
-        <tr key={row.id} className={itemId === row.id ? "bg-[#fff7e6]" : ""} onClick={() => onSelect(row.id)}>
-          <td className="border px-1 py-1"><input className="w-24 bg-transparent" defaultValue={row.code} onBlur={(e) => onEdit(row.id, { code: e.target.value })} /></td>
-          <td className="border px-1 py-1"><input className="w-28 bg-transparent" defaultValue={row.name} onBlur={(e) => onEdit(row.id, { name: e.target.value })} /></td>
-          <td className="border px-1 py-1"><input className="w-56 bg-transparent" title={row.spec} defaultValue={row.spec} onBlur={(e) => onEdit(row.id, { spec: e.target.value })} /></td>
-          <td className="border px-1 py-1"><input className="w-12 bg-transparent" defaultValue={row.unit} onBlur={(e) => onEdit(row.id, { unit: e.target.value })} /></td>
-          <td className="border px-1 py-1"><input className="w-16 bg-transparent" defaultValue={row.qty} onBlur={(e) => onEdit(row.id, { qty: Number(e.target.value) })} /></td>
-          <td className="border px-2 py-1 text-right">{money(row.rate)}</td>
-          <td className="border px-2 py-1 text-right">{money(row.amount)}</td>
+        <tr key={row.id} className={itemId === row.id ? "bg-[#fff4d6]" : "hover:bg-[#f8fbfe]"} onClick={() => onSelect(row.id)}>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-code-${row.code}`} className="h-6 w-28 bg-transparent px-1" defaultValue={row.code} onBlur={(e) => onEdit(row.id, { code: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-name-${row.name}`} className="h-6 w-32 bg-transparent px-1" defaultValue={row.name} onBlur={(e) => onEdit(row.id, { name: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-spec-${row.spec}`} className="h-6 w-56 bg-transparent px-1" title={row.spec} defaultValue={row.spec} onBlur={(e) => onEdit(row.id, { spec: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-unit-${row.unit}`} className="h-6 w-12 bg-transparent px-1" defaultValue={row.unit} onBlur={(e) => onEdit(row.id, { unit: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-qty-${row.qty}`} className="h-6 w-16 bg-transparent px-1" defaultValue={row.qty} onBlur={(e) => onEdit(row.id, { qty: Number(e.target.value) })} /></td>
+          <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.rate)}</td>
+          <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.amount)}</td>
         </tr>
       ))}
     </>

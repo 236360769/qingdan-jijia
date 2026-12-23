@@ -480,6 +480,7 @@ class Model:
                 "unit": r.get("Unit"), "cost_type": ctypes.get(r.get("CostTypeID")),
                 "supply_type": stypes.get(r.get("SupplyTypeID")),
                 "market_rate": r.get("MarketRate"), "budget_rate": r.get("BudgetRate"),
+                "quantity": r.get("Quantity"),
                 "is_delta": r.get("IsDeltaRes"), "is_percent": r.get("IsPercentRes"),
                 "is_placeholder_flag": bool(r.get("IsDeltaRes") or r.get("IsPercentRes")),
             })
