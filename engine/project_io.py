@@ -7,7 +7,7 @@ import zipfile
 from copy import deepcopy
 from pathlib import Path
 
-from gbq_native import NativeReadError, read_gbq7
+from gbq_native import NativeReadError, inspect_zip, read_gbq7, read_member
 from gbq_model import Model
 from gsp_writer import GSPWriteError, write_gsp
 from checks import project_checks
@@ -466,9 +466,8 @@ def save_gbq7(project, dest: Path, source: Path | None = None):
     members = {}
     if source and source.is_file() and zipfile.is_zipfile(source):
         with zipfile.ZipFile(source, "r") as z:
-            for info in z.infolist():
-                if not info.is_dir():
-                    members[info.filename] = z.read(info)
+            for info in inspect_zip(z):
+                members[info.filename] = read_member(z, info)
     bid = project.get("_bid") or _bid_parsed(project)
     if not project.get("_bid"):
         bid.setdefault("coverage", {})["model_version"] = project.get("gspVersion") or 21
@@ -713,10 +712,14 @@ def mutate(project, library, action: dict):
                 item[key] = action[key]
         if "qty" in action:
             item["qty"] = _number(action["qty"], "工程量")
+            if item["qty"] < 0:
+                raise ValueError("工程量不能为负数")
             for norm in item.get("norms") or []:
                 norm["qty"] = item["qty"]
         if "rate" in action:
             item["rate"] = _number(action["rate"], "综合单价")
+            if item["rate"] < 0:
+                raise ValueError("综合单价不能为负数")
         project["priced"] = True
     elif kind == "add_item":
         unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
@@ -736,9 +739,11 @@ def mutate(project, library, action: dict):
             "name": bill.get("name") or action.get("name") or "新清单",
             "spec": bill.get("spec") or "",
             "unit": bill.get("unit") or "",
-            "qty": float(action.get("qty") or 0),
+            "qty": _number(action.get("qty") or 0, "工程量"),
             "rate": 0, "amount": 0, "norms": [],
         }
+        if item["qty"] < 0:
+            raise ValueError("工程量不能为负数")
         chapter["items"].append(item)
     elif kind == "delete_item":
         unit, chapter, item = find_item(project, action["unitId"], action["itemId"])

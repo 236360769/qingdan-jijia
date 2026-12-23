@@ -46,6 +46,7 @@ export function Workbench() {
   const [factor, setFactor] = useState("1");
   const [priceKind, setPriceKind] = useState("全部");
   const [libraryOpen, setLibraryOpen] = useState(true);
+  const [editEpoch, setEditEpoch] = useState(0);
   const applyRef = useRef<(data: { ok?: boolean; error?: string; project?: Project | null; library?: Library; canUndo?: boolean; canRedo?: boolean; reuseCount?: number }) => Promise<void>>(async () => {});
 
   const unit = project?.units.find((u) => u.id === unitId) || project?.units[0];
@@ -61,6 +62,7 @@ export function Workbench() {
   async function apply(data: { ok?: boolean; error?: string; project?: Project | null; library?: Library; canUndo?: boolean; canRedo?: boolean; reuseCount?: number }) {
     if (!data.ok) {
       setError(data.error || "操作失败");
+      setEditEpoch((value) => value + 1);
       return;
     }
     setError("");
@@ -261,7 +263,7 @@ export function Workbench() {
                       </thead>
                       <tbody>
                         {unit.chapters.filter((chapter) => chapter.items.length > 0).map((chapter) => (
-                          <FragmentChapter key={chapter.id} chapter={chapter} itemId={itemId} onSelect={setItemId} onEdit={(id, patch) => post({ action: "mutate", mutate: { type: "update_item", unitId: unit.id, itemId: id, ...patch } })} />
+                          <FragmentChapter key={`${chapter.id}-${editEpoch}`} chapter={chapter} itemId={itemId} editEpoch={editEpoch} onSelect={setItemId} onEdit={(id, patch) => post({ action: "mutate", mutate: { type: "update_item", unitId: unit.id, itemId: id, ...patch } })} />
                         ))}
                       </tbody>
                     </table>
@@ -277,9 +279,9 @@ export function Workbench() {
                         <tr key={row.id} className={row.kind === "title" ? "bg-[#f4f7fa] font-medium" : ""}>
                           <td className="border border-[#e4ebf2] px-2 py-1">{row.code}</td>
                           <td className="border border-[#e4ebf2] px-2 py-1">{row.name}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "rate" ? <input key={`${row.id}-ratio-${row.ratio}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.ratio} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, ratio: Number(e.target.value) } })} /> : ""}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "qty" ? <input key={`${row.id}-qty-${row.qty}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.qty} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, qty: Number(e.target.value) } })} /> : ""}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "qty" ? <input key={`${row.id}-rate-${row.rate}`} className="h-6 w-20 border border-[#d5dee8] px-1" defaultValue={row.rate} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, rate: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "rate" ? <input key={`${row.id}-ratio-${row.ratio}-${editEpoch}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.ratio} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, ratio: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "qty" ? <input key={`${row.id}-qty-${row.qty}-${editEpoch}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.qty} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, qty: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "qty" ? <input key={`${row.id}-rate-${row.rate}-${editEpoch}`} className="h-6 w-20 border border-[#d5dee8] px-1" defaultValue={row.rate} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, rate: Number(e.target.value) } })} /> : ""}</td>
                           <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.amount)}</td>
                         </tr>
                       ))}
@@ -294,7 +296,7 @@ export function Workbench() {
                       {unit.others.map((row) => (
                         <tr key={row.id}>
                           <td className="border border-[#e4ebf2] px-2 py-1">{row.name}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1"><input key={`${row.id}-${row.amount}`} className="h-6 w-28 border border-[#d5dee8] px-1" defaultValue={row.amount} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_other", unitId: unit.id, id: row.id, amount: Number(e.target.value) } })} /></td>
+                          <td className="border border-[#e4ebf2] px-2 py-1"><input key={`${row.id}-${row.amount}-${editEpoch}`} className="h-6 w-28 border border-[#d5dee8] px-1" defaultValue={row.amount} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_other", unitId: unit.id, id: row.id, amount: Number(e.target.value) } })} /></td>
                           <td className="border border-[#e4ebf2] px-2 py-1">{row.remark}</td>
                         </tr>
                       ))}
@@ -302,7 +304,7 @@ export function Workbench() {
                   </table>
                 )}
 
-                {tab === "人材机汇总" && unit && <ResourceTable rows={unit.resources} onPrice={(code, price) => post({ action: "mutate", mutate: { type: "update_resource", unitId: unit.id, code, price } })} />}
+                {tab === "人材机汇总" && unit && <ResourceTable key={editEpoch} rows={unit.resources} editEpoch={editEpoch} onPrice={(code, price) => post({ action: "mutate", mutate: { type: "update_resource", unitId: unit.id, code, price } })} />}
 
                 {tab === "费用汇总" && unit && (
                   <div className="max-w-xl rounded border border-[#c5d0dc] bg-white">
@@ -322,9 +324,9 @@ export function Workbench() {
                       </tbody>
                     </table>
                     <div className="grid gap-2 border-t border-[#e4ebf2] p-3 sm:grid-cols-3">
-                      <RateField label="管理费率 %" value={unit.overheadRatio || 0} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, overheadRatio: value } })} />
-                      <RateField label="利润率 %" value={unit.profitRatio || 0} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, profitRatio: value } })} />
-                      <RateField label="增值税率 %" value={unit.vatRatio} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, vatRatio: value } })} />
+                      <RateField label="管理费率 %" value={unit.overheadRatio || 0} editEpoch={editEpoch} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, overheadRatio: value } })} />
+                      <RateField label="利润率 %" value={unit.profitRatio || 0} editEpoch={editEpoch} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, profitRatio: value } })} />
+                      <RateField label="增值税率 %" value={unit.vatRatio} editEpoch={editEpoch} onSave={(value) => post({ action: "mutate", mutate: { type: "update_fees", unitId: unit.id, vatRatio: value } })} />
                     </div>
                     <p className="px-3 pb-3 text-[11px] leading-5 text-slate-500">管理费和利润按人工费与机械费之和乘以费率，只计入已按人材机重算的清单。</p>
                   </div>
@@ -341,7 +343,7 @@ export function Workbench() {
                       <Tool disabled={busy} onClick={() => post({ action: "mutate", mutate: { type: "adjust_prices", kind: priceKind, factor: Number(factor) } })}>按系数调整</Tool>
                       <span className="text-slate-500">改市场价会同步到各单位工程并重算。</span>
                     </div>
-                    <ResourceTable rows={project.resources || []} onPrice={(code, price) => post({ action: "mutate", mutate: { type: "update_project_resource", code, price } })} />
+                    <ResourceTable key={editEpoch} rows={project.resources || []} editEpoch={editEpoch} onPrice={(code, price) => post({ action: "mutate", mutate: { type: "update_project_resource", code, price } })} />
                   </div>
                 )}
 
@@ -447,11 +449,11 @@ function FileTool({ label, accept, disabled, onFile }: { label: string; accept: 
   );
 }
 
-function RateField({ label, value, onSave }: { label: string; value: number; onSave: (value: number) => void }) {
+function RateField({ label, value, editEpoch, onSave }: { label: string; value: number; editEpoch: number; onSave: (value: number) => void }) {
   return (
     <label className="block text-slate-600">
       {label}
-      <input key={value} className="mt-1 h-7 w-full rounded border border-[#c5d0dc] px-2" defaultValue={value} onBlur={(e) => onSave(Number(e.target.value))} />
+      <input key={`${value}-${editEpoch}`} className="mt-1 h-7 w-full rounded border border-[#c5d0dc] px-2" defaultValue={value} onBlur={(e) => onSave(Number(e.target.value))} />
     </label>
   );
 }
@@ -514,7 +516,7 @@ function NormEditor({ norm, resources, busy, onDelete, onConvert, onReplace }: {
   );
 }
 
-function ResourceTable({ rows, onPrice }: { rows: Resource[]; onPrice: (code: string, price: number) => void }) {
+function ResourceTable({ rows, editEpoch, onPrice }: { rows: Resource[]; editEpoch: number; onPrice: (code: string, price: number) => void }) {
   return (
     <table className="w-full border-collapse bg-white">
       <thead className="bg-[#e7eef5]"><tr>{["编码", "名称", "规格", "单位", "类别", "数量", "市场价", "合价"].map((h) => <th key={h} className="border border-[#d5dee8] px-2 py-1.5 text-left">{h}</th>)}</tr></thead>
@@ -527,7 +529,7 @@ function ResourceTable({ rows, onPrice }: { rows: Resource[]; onPrice: (code: st
             <td className="border border-[#e4ebf2] px-2 py-1">{row.unit}</td>
             <td className="border border-[#e4ebf2] px-2 py-1">{row.kind}</td>
             <td className="border border-[#e4ebf2] px-2 py-1 text-right">{row.qty || 0}</td>
-            <td className="border border-[#e4ebf2] px-2 py-1"><input key={`${row.code}-${row.price}`} className="h-6 w-24 border border-[#d5dee8] px-1" defaultValue={row.price} onBlur={(e) => onPrice(row.code, Number(e.target.value))} /></td>
+            <td className="border border-[#e4ebf2] px-2 py-1"><input key={`${row.code}-${row.price}-${editEpoch}`} className="h-6 w-24 border border-[#d5dee8] px-1" defaultValue={row.price} onBlur={(e) => onPrice(row.code, Number(e.target.value))} /></td>
             <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.amount)}</td>
           </tr>
         ))}
@@ -536,8 +538,8 @@ function ResourceTable({ rows, onPrice }: { rows: Resource[]; onPrice: (code: st
   );
 }
 
-function FragmentChapter({ chapter, itemId, onSelect, onEdit }: {
-  chapter: Chapter; itemId: string; onSelect: (id: string) => void;
+function FragmentChapter({ chapter, itemId, editEpoch, onSelect, onEdit }: {
+  chapter: Chapter; itemId: string; editEpoch: number; onSelect: (id: string) => void;
   onEdit: (id: string, patch: Record<string, string | number>) => void;
 }) {
   return (
@@ -545,11 +547,11 @@ function FragmentChapter({ chapter, itemId, onSelect, onEdit }: {
       <tr className="bg-[#f3f7fb] font-medium"><td className="border border-[#e4ebf2] px-2 py-1" colSpan={7}>{chapter.name}<span className="ml-2 font-normal text-slate-500">{money(chapter.amount)}</span></td></tr>
       {chapter.items.map((row) => (
         <tr key={row.id} className={itemId === row.id ? "bg-[#fff4d6]" : "hover:bg-[#f8fbfe]"} onClick={() => onSelect(row.id)}>
-          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-code-${row.code}`} className="h-6 w-28 bg-transparent px-1" defaultValue={row.code} onBlur={(e) => onEdit(row.id, { code: e.target.value })} /></td>
-          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-name-${row.name}`} className="h-6 w-32 bg-transparent px-1" defaultValue={row.name} onBlur={(e) => onEdit(row.id, { name: e.target.value })} /></td>
-          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-spec-${row.spec}`} className="h-6 w-56 bg-transparent px-1" title={row.spec} defaultValue={row.spec} onBlur={(e) => onEdit(row.id, { spec: e.target.value })} /></td>
-          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-unit-${row.unit}`} className="h-6 w-12 bg-transparent px-1" defaultValue={row.unit} onBlur={(e) => onEdit(row.id, { unit: e.target.value })} /></td>
-          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-qty-${row.qty}`} className="h-6 w-16 bg-transparent px-1" defaultValue={row.qty} onBlur={(e) => onEdit(row.id, { qty: Number(e.target.value) })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-code-${row.code}-${editEpoch}`} className="h-6 w-28 bg-transparent px-1" defaultValue={row.code} onBlur={(e) => onEdit(row.id, { code: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-name-${row.name}-${editEpoch}`} className="h-6 w-32 bg-transparent px-1" defaultValue={row.name} onBlur={(e) => onEdit(row.id, { name: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-spec-${row.spec}-${editEpoch}`} className="h-6 w-56 bg-transparent px-1" title={row.spec} defaultValue={row.spec} onBlur={(e) => onEdit(row.id, { spec: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-unit-${row.unit}-${editEpoch}`} className="h-6 w-12 bg-transparent px-1" defaultValue={row.unit} onBlur={(e) => onEdit(row.id, { unit: e.target.value })} /></td>
+          <td className="border border-[#e4ebf2] px-1 py-0.5"><input key={`${row.id}-qty-${row.qty}-${editEpoch}`} className="h-6 w-16 bg-transparent px-1" defaultValue={row.qty} onBlur={(e) => onEdit(row.id, { qty: Number(e.target.value) })} /></td>
           <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.rate)}</td>
           <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.amount)}</td>
         </tr>

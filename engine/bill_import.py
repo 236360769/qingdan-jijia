@@ -128,6 +128,8 @@ def read_bill_workbook(path: str | Path):
                 continue
             if qty is None:
                 qty = 0.0
+            if qty < 0:
+                raise ValueError("工程量不能为负数")
             spec_idx = mapping.get("spec")
             unit_idx = mapping.get("unit")
             spec = _text(row[spec_idx]) if spec_idx is not None and spec_idx < len(row) else ""

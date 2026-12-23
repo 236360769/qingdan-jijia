@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { refuseCrossSite, runEngine, sessionDir, withSessionCookie } from "@/lib/engine";
+import { refuseCrossSite, refuseDesktop, runEngine, sessionDir, withSessionCookie } from "@/lib/engine";
 
 export async function POST(request: Request) {
-  const blocked = refuseCrossSite(request);
+  const blocked = refuseCrossSite(request) || await refuseDesktop();
   if (blocked) return blocked;
   const { id, dir } = await sessionDir();
   const body = (await request.json()) as { kind?: string };

@@ -1,15 +1,17 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { MAX_GBQ7_BYTES, readUploadForm, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
+import { MAX_GBQ7_BYTES, MAX_MUTATE_CHARS, readUploadForm, refuseCrossSite, refuseDesktop, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
 
 export async function GET() {
+  const blocked = await refuseDesktop();
+  if (blocked) return blocked;
   const { id, dir } = await sessionDir();
   const result = await runEngine(["get", "--session", dir]);
   return withSessionCookie(Response.json(result.data, { status: result.code ? 400 : 200 }), id);
 }
 
 export async function POST(request: Request) {
-  const blocked = refuseCrossSite(request);
+  const blocked = refuseCrossSite(request) || await refuseDesktop();
   if (blocked) return blocked;
   const { id, dir } = await sessionDir();
   const contentType = request.headers.get("content-type") || "";
@@ -46,8 +48,14 @@ export async function POST(request: Request) {
     return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
   }
   if (body.action === "mutate") {
+    const encoded = JSON.stringify(body.mutate ?? {});
+    if (encoded.length > MAX_MUTATE_CHARS) {
+      return withSessionCookie(Response.json({ ok: false, error: "修改内容过长" }, { status: 413 }), id);
+    }
+    const actionFile = path.join(dir, "action.json");
+    await writeFile(actionFile, encoded);
     const result = await runEngine([
-      "mutate", "--session", dir, "--action", JSON.stringify(body.mutate ?? {}),
+      "mutate", "--session", dir, "--action-file", actionFile,
     ]);
     return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
   }

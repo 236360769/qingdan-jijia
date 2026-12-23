@@ -24,7 +24,12 @@ CELL = Font(name="宋体", size=10)
 
 def _excel_value(value):
     if isinstance(value, str):
-        return _ILLEGAL_XML.sub("", value)
+        text = _ILLEGAL_XML.sub("", value)
+        # A leading =, +, - or @ makes Excel treat the cell as a formula.
+        probe = text.lstrip(" \t\r")
+        if probe[:1] in ("=", "+", "-", "@"):
+            return "'" + text
+        return text
     return value
 
 
@@ -135,7 +140,7 @@ def export_workbooks(project, out_dir: Path):
             ("增值税", fees.get("vat")),
             ("单位工程造价", fees.get("total")),
         ):
-            fee_sheet.append([uname, label, amount or 0])
+            fee_sheet.append([_excel_value(uname), label, amount or 0])
 
         bq = _sheet(report, "表E.2.1 分部分项【%s】" % uname)
         bq["A1"] = "分部分项工程项目清单计价表"
@@ -149,10 +154,12 @@ def export_workbooks(project, out_dir: Path):
                 rows.append([seq, item["code"], item["name"], item.get("spec") or "",
                              item.get("unit") or "", item.get("qty") or 0,
                              item.get("rate") or 0, item.get("amount") or 0])
-                items_sheet.append([uname, chapter["name"], item["code"], item["name"], item.get("spec") or "",
-                                    item.get("unit") or "", item.get("qty") or 0, item.get("rate") or 0, item.get("amount") or 0])
+                items_sheet.append([_excel_value(uname), _excel_value(chapter["name"]), _excel_value(item["code"]),
+                                    _excel_value(item["name"]), _excel_value(item.get("spec") or ""),
+                                    _excel_value(item.get("unit") or ""), item.get("qty") or 0, item.get("rate") or 0, item.get("amount") or 0])
                 for norm in item.get("norms") or []:
-                    norm_sheet.append([uname, item["code"], norm["code"], norm["name"], norm.get("unit") or "",
+                    norm_sheet.append([_excel_value(uname), _excel_value(item["code"]), _excel_value(norm["code"]),
+                                       _excel_value(norm["name"]), _excel_value(norm.get("unit") or ""),
                                        norm.get("qty") or 0, norm.get("rate") or 0, norm.get("amount") or 0])
                 seq += 1
         _write_table(bq, 4, ["序号", "项目编码", "项目名称", "项目特征", "计量单位", "工程量", "综合单价", "合价"], rows)
@@ -177,8 +184,9 @@ def export_workbooks(project, out_dir: Path):
                      [[1, "增值税", fees.get("pretax") or 0, unit.get("vatRatio") or 9, fees.get("vat") or 0]])
 
         for res in unit["resources"]:
-            res_sheet.append([uname, res["code"], res["name"], res.get("spec") or "", res.get("unit") or "",
-                              res.get("kind") or "", res.get("price") or 0])
+            res_sheet.append([_excel_value(uname), _excel_value(res["code"]), _excel_value(res["name"]),
+                              _excel_value(res.get("spec") or ""), _excel_value(res.get("unit") or ""),
+                              _excel_value(res.get("kind") or ""), res.get("price") or 0])
 
     report_path = _inside(out_dir, "report.xlsx")
     data_path = _inside(out_dir, "data.xlsx")

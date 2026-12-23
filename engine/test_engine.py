@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from export_book import export_workbooks
@@ -184,15 +186,18 @@ class EngineTests(unittest.TestCase):
         lib = demo_library()
         with tempfile.TemporaryDirectory() as td:
             session = Path(td)
-            self.assertEqual(main(["new", "--session", str(session), "--name", "撤销工程", "--code", "U-1"]), 0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["new", "--session", str(session), "--name", "撤销工程", "--code", "U-1"]), 0)
             project = __import__("project_io").load_project(session / "project.json")
             unit = project["units"][0]
             action = {"type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"], "bill": lib["bills"][0], "qty": 3}
-            self.assertEqual(main(["mutate", "--session", str(session), "--action", json.dumps(action)]), 0)
-            self.assertEqual(main(["undo", "--session", str(session)]), 0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["mutate", "--session", str(session), "--action", json.dumps(action)]), 0)
+                self.assertEqual(main(["undo", "--session", str(session)]), 0)
             again = __import__("project_io").load_project(session / "project.json")
             self.assertEqual(again["units"][0]["chapters"][0]["items"], [])
-            self.assertEqual(main(["redo", "--session", str(session)]), 0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["redo", "--session", str(session)]), 0)
             redone = __import__("project_io").load_project(session / "project.json")
             self.assertEqual(redone["units"][0]["chapters"][0]["items"][0]["qty"], 3)
 
@@ -295,28 +300,31 @@ class EngineTests(unittest.TestCase):
             self.assertAlmostEqual(got["amount"], item["amount"], places=2)
 
         landscape = Path("/tmp/gbq-samples/rar/丽江翔鹭文旅项目（翔鹭水岸社区）- A1-B-1样板区室外景观、室外水电管网工程、室外绿化工程-工程量清单.GBQ6")
-        opened_titles = project_from_gbq7(landscape)
-        title = next(row for row in opened_titles["units"][0]["measures"] if row["kind"] == "title")
-        self.assertEqual(title["style"], "")
-        counts = [sum(len(chapter["items"]) for chapter in unit["chapters"]) for unit in opened_titles["units"]]
-        self.assertEqual(counts, [12, 15, 29, 49])
+        round20 = Path("/tmp/gbq-samples/round20.GBQ6")
+        if landscape.is_file():
+            opened_titles = project_from_gbq7(landscape)
+            title = next(row for row in opened_titles["units"][0]["measures"] if row["kind"] == "title")
+            self.assertEqual(title["style"], "")
+            counts = [sum(len(chapter["items"]) for chapter in unit["chapters"]) for unit in opened_titles["units"]]
+            self.assertEqual(counts, [12, 15, 29, 49])
 
-        opened = project_from_gbq7(Path("/tmp/gbq-samples/round20.GBQ6"))
-        unit = opened["units"][0]
-        bill = next(it for c in unit["chapters"] for it in c["items"])
-        opened = mutate(opened, lib, {"type": "apply_norm", "unitId": unit["id"], "itemId": bill["id"], "normCode": "1-1"})
-        bill = next(it for c in opened["units"][0]["chapters"] for it in c["items"] if it["id"] == bill["id"])
-        opened = mutate(opened, lib, {
-            "type": "convert_norm", "unitId": unit["id"], "itemId": bill["id"],
-            "normId": bill["norms"][0]["id"], "laborFactor": 1.2,
-        })
-        with tempfile.TemporaryDirectory() as td:
-            dest = Path(td) / "opened.GBQ6"
-            save_gbq7(opened, dest, Path("/tmp/gbq-samples/round20.GBQ6"))
-            again = project_from_gbq7(dest)
-            got = next(it for c in again["units"][0]["chapters"] for it in c["items"] if it["id"] == bill["id"])
-            self.assertEqual(len(got.get("norms") or []), 1)
-            self.assertAlmostEqual(got["norms"][0]["resources"][0]["usage"], 0.054, places=4)
+        if round20.is_file():
+            opened = project_from_gbq7(round20)
+            unit = opened["units"][0]
+            bill = next(it for c in unit["chapters"] for it in c["items"])
+            opened = mutate(opened, lib, {"type": "apply_norm", "unitId": unit["id"], "itemId": bill["id"], "normCode": "1-1"})
+            bill = next(it for c in opened["units"][0]["chapters"] for it in c["items"] if it["id"] == bill["id"])
+            opened = mutate(opened, lib, {
+                "type": "convert_norm", "unitId": unit["id"], "itemId": bill["id"],
+                "normId": bill["norms"][0]["id"], "laborFactor": 1.2,
+            })
+            with tempfile.TemporaryDirectory() as td:
+                dest = Path(td) / "opened.GBQ6"
+                save_gbq7(opened, dest, round20)
+                again = project_from_gbq7(dest)
+                got = next(it for c in again["units"][0]["chapters"] for it in c["items"] if it["id"] == bill["id"])
+                self.assertEqual(len(got.get("norms") or []), 1)
+                self.assertAlmostEqual(got["norms"][0]["resources"][0]["usage"], 0.054, places=4)
 
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "blank.xlsx"
@@ -361,6 +369,99 @@ class EngineTests(unittest.TestCase):
         self.assertAlmostEqual(measures["M2"]["amount"], 100.00, places=2)
         self.assertAlmostEqual(measures["M0"]["amount"], 121.49, places=2)
         self.assertAlmostEqual(project["units"][0]["fees"]["measure"], 121.49, places=2)
+
+    def test_rejects_negative_quantity_and_formula_export(self):
+        import openpyxl
+        from bill_import import project_from_bill_workbook
+
+        lib = demo_library()
+        project = new_project("=1+1", "+cmd")
+        unit = project["units"][0]
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": {**lib["bills"][0], "name": '=HYPERLINK("http://evil.example","点击")'}, "qty": 1,
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"])
+        with self.assertRaises(ValueError):
+            mutate(project, lib, {"type": "update_item", "unitId": unit["id"], "itemId": item["id"], "qty": -3})
+        with self.assertRaises(ValueError):
+            mutate(project, lib, {
+                "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+                "bill": lib["bills"][0], "qty": -8,
+            })
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "neg.xlsx"
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "F-15-1"
+            ws.append(["项目编码", "项目名称", "项目特征", "计量单位", "工程量"])
+            ws.append(["031001006008", "塑料管", "DN100", "m", -8])
+            wb.save(path)
+            with self.assertRaises(ValueError):
+                project_from_bill_workbook(path)
+            report, data = export_workbooks(project, Path(td) / "export")
+            for book in (report, data):
+                loaded = openpyxl.load_workbook(book)
+                for sheet in loaded.worksheets:
+                    for row in sheet.iter_rows():
+                        for cell in row:
+                            self.assertNotEqual(cell.data_type, "f", cell.value)
+            names = [cell.value for row in openpyxl.load_workbook(data)["04_分部分项清单"].iter_rows(min_row=2) for cell in row]
+            self.assertTrue(any(isinstance(value, str) and "HYPERLINK" in value for value in names))
+
+    def test_rejects_unsafe_and_oversized_zip(self):
+        import zipfile
+        import gbq_native
+        from gbq_native import NativeReadError, read_gbq7
+
+        with tempfile.TemporaryDirectory() as td:
+            slip = Path(td) / "slip.GBQ6"
+            with zipfile.ZipFile(slip, "w") as archive:
+                archive.writestr("../qingdan-slip.txt", "slip")
+                archive.writestr("..\\qingdan-slip-win.txt", "slip")
+                archive.writestr("GSPFiles/Bid.GSP", b"not-gsp")
+            with self.assertRaises(NativeReadError):
+                read_gbq7(slip)
+            with self.assertRaises(NativeReadError):
+                save_gbq7(new_project("保存检查", "S-9"), Path(td) / "saved.GBQ6", slip)
+
+            huge = Path(td) / "huge.GBQ6"
+            previous = gbq_native.MAX_MEMBER_BYTES
+            gbq_native.MAX_MEMBER_BYTES = 32
+            try:
+                with zipfile.ZipFile(huge, "w") as archive:
+                    archive.writestr("GSPFiles/Bid.GSP", b"x" * 64)
+                with self.assertRaises(NativeReadError):
+                    read_gbq7(huge)
+            finally:
+                gbq_native.MAX_MEMBER_BYTES = previous
+
+    def test_long_spec_uses_action_file(self):
+        from cli import main
+
+        lib = demo_library()
+        with tempfile.TemporaryDirectory() as td:
+            session = Path(td)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["new", "--session", str(session), "--name", "长特征", "--code", "L-1"]), 0)
+            project = json.loads((session / "project.json").read_text(encoding="utf-8"))
+            unit = project["units"][0]
+            project = mutate(project, lib, {
+                "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+                "bill": lib["bills"][0], "qty": 1,
+            })
+            (session / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
+            item = next(it for c in project["units"][0]["chapters"] for it in c["items"])
+            spec = "特征" * 20000
+            action = session / "action.json"
+            action.write_text(json.dumps({
+                "type": "update_item", "unitId": unit["id"], "itemId": item["id"], "spec": spec,
+            }, ensure_ascii=False), encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["mutate", "--session", str(session), "--action-file", str(action)]), 0)
+            saved = json.loads((session / "project.json").read_text(encoding="utf-8"))
+            got = next(it for c in saved["units"][0]["chapters"] for it in c["items"])
+            self.assertEqual(got["spec"], spec)
 
 
 if __name__ == "__main__":

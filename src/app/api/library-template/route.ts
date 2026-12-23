@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { runEngine, sessionDir, withSessionCookie } from "@/lib/engine";
+import { refuseDesktop, runEngine, sessionDir, withSessionCookie } from "@/lib/engine";
 
 export async function GET() {
+  const blocked = await refuseDesktop();
+  if (blocked) return blocked;
   const { id, dir } = await sessionDir();
   const dest = path.join(dir, "library-template.xlsx");
   const result = await runEngine(["library-template", "--session", dir, "--out", dest]);

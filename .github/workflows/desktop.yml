@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -63,6 +67,7 @@ jobs:
           SESSION="$(mktemp -d)"
           "$ENGINE" new --session "$SESSION" --name "桌面自检" --code "D-1" > engine-new.json
           python -c "import json; data=json.load(open('engine-new.json', encoding='utf-8')); assert data.get('ok') is True, data"
+          PYTHONPATH=engine python -m unittest engine.test_engine
 
       - name: Build web app
         run: npm run build

@@ -1,9 +1,9 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { MAX_LIBRARY_BYTES, readUploadForm, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
+import { MAX_LIBRARY_BYTES, readUploadForm, refuseCrossSite, refuseDesktop, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
 
 export async function POST(request: Request) {
-  const blocked = refuseCrossSite(request);
+  const blocked = refuseCrossSite(request) || await refuseDesktop();
   if (blocked) return blocked;
   const { id, dir } = await sessionDir();
   const form = await readUploadForm(request);

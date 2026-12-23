@@ -1,5 +1,6 @@
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, session } = require("electron");
 const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
@@ -7,6 +8,7 @@ const path = require("node:path");
 
 let serverProcess = null;
 let mainWindow = null;
+let desktopToken = "";
 
 function resourcePath(...parts) {
   if (app.isPackaged) return path.join(process.resourcesPath, ...parts);
@@ -67,6 +69,7 @@ async function startServer() {
   const engine = engineBinary();
   const dataDir = path.join(app.getPath("userData"), "sessions");
   fs.mkdirSync(dataDir, { recursive: true });
+  desktopToken = crypto.randomBytes(32).toString("hex");
   serverProcess = spawn(process.execPath, [serverJs], {
     cwd: standalone,
     env: {
@@ -75,6 +78,7 @@ async function startServer() {
       PORT: String(port),
       HOSTNAME: "127.0.0.1",
       QINGDAN_DATA_DIR: dataDir,
+      QINGDAN_DESKTOP_TOKEN: desktopToken,
       ...(engine ? { QINGDAN_ENGINE: engine } : {}),
     },
     stdio: "ignore",
@@ -92,6 +96,13 @@ async function startServer() {
 
 async function createWindow() {
   const url = await startServer();
+  await session.defaultSession.cookies.set({
+    url,
+    name: "qingdan_desktop",
+    value: desktopToken,
+    httpOnly: true,
+    sameSite: "lax",
+  });
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 860,
@@ -105,9 +116,19 @@ async function createWindow() {
       sandbox: true,
     },
   });
+  const origin = new URL(url).origin;
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event, target) => {
+    try {
+      if (new URL(target).origin !== origin) event.preventDefault();
+    } catch {
+      event.preventDefault();
+    }
+  });
   mainWindow.webContents.session.on("will-download", (_event, item) => {
+    const filename = path.basename(item.getFilename() || "download");
     item.setSaveDialogOptions({
-      defaultPath: path.join(app.getPath("downloads"), item.getFilename()),
+      defaultPath: path.join(app.getPath("downloads"), filename),
     });
   });
   await mainWindow.loadURL(url);

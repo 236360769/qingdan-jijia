@@ -1,11 +1,15 @@
+import { timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { chmod, mkdir, readdir, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { cookies } from "next/headers";
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ENGINE_TIMEOUT_MS = 120000;
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_MAX_COUNT = 64;
+export const MAX_MUTATE_CHARS = 2_000_000;
 
 export const MAX_GBQ7_BYTES = 80 * 1024 * 1024;
 export const MAX_LIBRARY_BYTES = 20 * 1024 * 1024;
@@ -49,6 +53,55 @@ export function refuseCrossSite(request: Request) {
   return null;
 }
 
+export async function refuseDesktop() {
+  const expected = process.env.QINGDAN_DESKTOP_TOKEN || "";
+  if (!expected) return null;
+  const jar = await cookies();
+  const actual = jar.get("qingdan_desktop")?.value || "";
+  const left = Buffer.from(actual);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) {
+    return Response.json({ ok: false, error: "请从清单计价窗口打开" }, { status: 403 });
+  }
+  return null;
+}
+
+async function pruneSessions(root: string, keepId: string) {
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const dirs: { name: string; full: string; mtime: number }[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !SESSION_ID.test(entry.name)) continue;
+    const full = path.join(root, entry.name);
+    try {
+      const info = await stat(full);
+      dirs.push({ name: entry.name, full, mtime: info.mtimeMs });
+    } catch {
+      continue;
+    }
+  }
+  const now = Date.now();
+  const kept: { name: string; full: string; mtime: number }[] = [];
+  for (const dir of dirs) {
+    if (dir.name !== keepId && now - dir.mtime > SESSION_MAX_AGE_MS) {
+      await rm(dir.full, { recursive: true, force: true }).catch(() => {});
+      continue;
+    }
+    kept.push(dir);
+  }
+  kept.sort((a, b) => a.mtime - b.mtime);
+  while (kept.length > SESSION_MAX_COUNT) {
+    const oldest = kept.find((dir) => dir.name !== keepId);
+    if (!oldest) break;
+    await rm(oldest.full, { recursive: true, force: true }).catch(() => {});
+    kept.splice(kept.indexOf(oldest), 1);
+  }
+}
+
 export async function sessionDir() {
   const jar = await cookies();
   const raw = jar.get("gbq_session")?.value || "";
@@ -58,7 +111,11 @@ export async function sessionDir() {
   if (dir !== path.join(root, id) || !dir.startsWith(root + path.sep)) {
     throw new Error("会话目录无效");
   }
-  await mkdir(dir, { recursive: true });
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await chmod(root, 0o700).catch(() => {});
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700).catch(() => {});
+  await pruneSessions(root, id);
   return { id, dir };
 }
 

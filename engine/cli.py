@@ -60,6 +60,7 @@ def main(argv=None):
     ap.add_argument("--name")
     ap.add_argument("--code")
     ap.add_argument("--action")
+    ap.add_argument("--action-file")
     ap.add_argument("--out")
     args = ap.parse_args(argv)
     session = Path(args.session)
@@ -88,7 +89,13 @@ def main(argv=None):
         if args.command == "mutate":
             if not project:
                 raise ValueError("请先新建或打开工程")
-            action = json.loads(args.action or "{}")
+            if args.action_file:
+                action_path = Path(args.action_file).resolve()
+                if action_path.parent != session.resolve() or not action_path.is_file():
+                    raise ValueError("操作文件无效")
+                action = json.loads(action_path.read_text(encoding="utf-8"))
+            else:
+                action = json.loads(args.action or "{}")
             _push_undo(session, project_path)
             try:
                 project = mutate(project, library, action)
