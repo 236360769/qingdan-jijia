@@ -105,7 +105,7 @@ jobs:
           test -n "$found"
           info="$(find release -name 'build-info.json' | head -n 1)"
           test -n "$info"
-          engine="$(find release \\( -name 'qingdan-engine' -o -name 'qingdan-engine.exe' -o -path '*/engine/python/bin/python3' \\) | head -n 1)"
+          engine="$(find release \( -name 'qingdan-engine' -o -name 'qingdan-engine.exe' -o -path '*/engine/python/bin/python3' \) | head -n 1)"
           test -n "$engine"
 
       - name: Upload packages
