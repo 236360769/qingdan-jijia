@@ -2,11 +2,16 @@
 """Export priced report and data workbooks."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side
+
 from openpyxl.utils import get_column_letter
+
+# Excel rejects these control characters in worksheet cells.
+_ILLEGAL_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 THIN = Border(
     left=Side(style="thin"), right=Side(style="thin"),
@@ -17,8 +22,14 @@ HEAD = Font(name="宋体", size=10, bold=True)
 CELL = Font(name="宋体", size=10)
 
 
+def _excel_value(value):
+    if isinstance(value, str):
+        return _ILLEGAL_XML.sub("", value)
+    return value
+
+
 def _sheet(wb, title):
-    base = title[:31] or "Sheet"
+    base = _excel_value(title)[:31] or "Sheet"
     name = base
     n = 2
     while name in wb.sheetnames:
@@ -34,13 +45,13 @@ def _sheet(wb, title):
 
 def _write_table(ws, start, headers, rows):
     for c, h in enumerate(headers, 1):
-        cell = ws.cell(start, c, h)
+        cell = ws.cell(start, c, _excel_value(h))
         cell.font = HEAD
         cell.border = THIN
         cell.alignment = Alignment(horizontal="center", wrap_text=True)
     for r, row in enumerate(rows, start + 1):
         for c, value in enumerate(row, 1):
-            cell = ws.cell(r, c, value)
+            cell = ws.cell(r, c, _excel_value(value))
             cell.font = CELL
             cell.border = THIN
             cell.alignment = Alignment(wrap_text=True, vertical="center")
@@ -57,7 +68,18 @@ def _inside(out_dir: Path, name: str) -> Path:
     return target
 
 
+def _clean_export(value):
+    if isinstance(value, str):
+        return _excel_value(value)
+    if isinstance(value, list):
+        return [_clean_export(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _clean_export(item) for key, item in value.items()}
+    return value
+
+
 def export_workbooks(project, out_dir: Path):
+    project = _clean_export(project)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     report = Workbook()

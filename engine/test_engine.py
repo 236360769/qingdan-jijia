@@ -189,8 +189,15 @@ class EngineTests(unittest.TestCase):
             got = again["units"][0]["chapters"][0]["items"][0]
             self.assertEqual(got["code"], "010101001")
             self.assertAlmostEqual(float(got["qty"]), 20)
+            import openpyxl
+            original = project["units"][0]["resources"][0]["code"]
+            project["units"][0]["resources"][0]["code"] = original + "\x1f"
             report, data = export_workbooks(project, Path(td))
             self.assertTrue(report.exists() and data.exists())
+            exported = openpyxl.load_workbook(data)
+            codes = [row[1] for row in exported["09_人材机资源"].iter_rows(min_row=2, values_only=True)]
+            self.assertIn(original, codes)
+            self.assertNotIn(original + "\x1f", codes)
             self.assertEqual(len(got.get("norms") or []), 1)
             self.assertEqual(got["norms"][0]["code"], "1-1")
             self.assertAlmostEqual(got["norms"][0]["resources"][0]["usage"], 0.045, places=4)
