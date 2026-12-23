@@ -145,7 +145,7 @@ def project_from_gbq7(path: Path) -> dict:
                 "spec": "",
                 "unit": r.get("unit") or "",
                 "price": float(r.get("market_rate") or r.get("budget_rate") or 0),
-                "kind": r.get("cost_type") or "材料",
+                "kind": _kind_name(r.get("cost_type")),
                 "qty": float(r.get("quantity") or 0),
             })
         if not unit["resources"]:
@@ -280,6 +280,84 @@ def sync_native(project):
                 res = by_code.get(row.get("Code"))
                 if res and "MarketRate" in row:
                     row["MarketRate"] = float(res.get("price") or 0)
+        _sync_native_norms(unit, parsed)
+
+
+def _blank_row(table):
+    return {field["name"]: None for field in table.get("schema") or []}
+
+
+def _next_native_id(rows, key):
+    found = [int(row.get(key) or 0) for row in rows or [] if str(row.get(key) or "").isdigit() or isinstance(row.get(key), int)]
+    return (max(found) if found else 0) + 1
+
+
+def _sync_native_norms(unit, parsed):
+    """Write quota rows and resource usages back into an opened GBQ unit."""
+    norms_table = _native_rows(parsed, "FBFX", "NormItem")
+    lmm_table = _native_rows(parsed, "FBFX", "LMMDetail")
+    res_table = _native_rows(parsed, "", "Resource")
+    if not norms_table or not lmm_table or not res_table:
+        return
+    by_code = {row.get("Code"): row for row in res_table.get("rows") or []}
+    next_res = _next_native_id(res_table.get("rows"), "ResID")
+    for res in unit.get("resources") or []:
+        if res["code"] in by_code:
+            continue
+        row = _blank_row(res_table)
+        row.update({
+            "ResID": next_res, "Code": res["code"], "Description": res.get("name") or res["code"],
+            "Spec": res.get("spec") or "", "Unit": res.get("unit") or "",
+            "MarketRate": float(res.get("price") or 0),
+            "CostTypeID": _cost_type_id(res.get("kind")),
+        })
+        res_table["rows"].append(row)
+        by_code[res["code"]] = row
+        next_res += 1
+    existing = {str(row.get("NormItemID")): row for row in norms_table.get("rows") or []}
+    next_norm = _next_native_id(norms_table.get("rows"), "NormItemID")
+    next_lmm = _next_native_id(lmm_table.get("rows"), "LMMDetailID")
+    norm_template = (norms_table.get("rows") or [None])[0]
+    lmm_template = (lmm_table.get("rows") or [None])[0]
+    norm_rows = []
+    lmm_rows = []
+    for chapter in unit["chapters"]:
+        for item in chapter["items"]:
+            bq_id = int(item["id"]) if str(item["id"]).isdigit() else item["id"]
+            for norm in item.get("norms") or []:
+                raw_id = str(norm.get("id") or "")
+                if raw_id.isdigit() and raw_id in existing:
+                    row = deepcopy(existing[raw_id])
+                    norm_id = int(raw_id)
+                else:
+                    row = deepcopy(norm_template) if norm_template else _blank_row(norms_table)
+                    norm_id = next_norm
+                    next_norm += 1
+                row["NormItemID"] = norm_id
+                row["BQItemID"] = bq_id
+                row["Code"] = norm.get("code") or ""
+                row["Description"] = norm.get("name") or ""
+                row["Unit"] = norm.get("unit") or ""
+                row["Quantity"] = float(norm.get("qty") or 0)
+                row["Rate"] = float(norm.get("rate") or 0)
+                row["Amount"] = float(norm.get("amount") or 0)
+                norm_rows.append(row)
+                for line in norm.get("resources") or []:
+                    res = by_code.get(line.get("code"))
+                    if not res:
+                        continue
+                    detail = deepcopy(lmm_template) if lmm_template else _blank_row(lmm_table)
+                    usage = float(line.get("usage") or 0)
+                    detail["LMMDetailID"] = next_lmm
+                    next_lmm += 1
+                    detail["NormItemID"] = norm_id
+                    detail["ResID"] = res.get("ResID")
+                    detail["Usage"] = usage
+                    detail["OriginalUsage"] = usage
+                    detail["Quantity"] = usage * float(norm.get("qty") or 0)
+                    lmm_rows.append(detail)
+    norms_table["rows"] = norm_rows
+    lmm_table["rows"] = lmm_rows
 
 
 def _tables_for_unit(unit) -> dict:
@@ -288,7 +366,12 @@ def _tables_for_unit(unit) -> dict:
                  _field("Unit", 0), _field("Quantity", 8), _field("Rate", 8), _field("Amount", 8),
                  _field("BQItemTitleID", 2)]
     rows = []
+    norm_rows = []
+    lmm_rows = []
     n = 1
+    norm_id = 1
+    lmm_id = 1
+    res_ids = {r["code"]: i for i, r in enumerate(unit["resources"], 1)}
     for chapter in unit["chapters"]:
         for item in chapter["items"]:
             rows.append({
@@ -297,11 +380,38 @@ def _tables_for_unit(unit) -> dict:
                 "Rate": float(item.get("rate") or 0), "Amount": float(item.get("amount") or 0),
                 "BQItemTitleID": 1,
             })
+            for norm in item.get("norms") or []:
+                norm_rows.append({
+                    "NormItemID": norm_id, "BQItemID": n, "Code": norm.get("code") or "",
+                    "Description": norm.get("name") or "", "Unit": norm.get("unit") or "",
+                    "Quantity": float(norm.get("qty") or 0), "Rate": float(norm.get("rate") or 0),
+                    "Amount": float(norm.get("amount") or 0),
+                })
+                for line in norm.get("resources") or []:
+                    usage = float(line.get("usage") or 0)
+                    lmm_rows.append({
+                        "LMMDetailID": lmm_id, "NormItemID": norm_id, "ResID": res_ids.get(line.get("code")),
+                        "Usage": usage, "OriginalUsage": usage,
+                        "Quantity": usage * float(norm.get("qty") or 0),
+                    })
+                    lmm_id += 1
+                norm_id += 1
             n += 1
     res_fields = [_field("ResID", 2), _field("Code", 0), _field("Description", 0), _field("Unit", 0),
-                  _field("MarketRate", 8)]
+                  _field("MarketRate", 8), _field("CostTypeID", 2)]
     res_rows = [{"ResID": i, "Code": r["code"], "Description": r["name"], "Unit": r.get("unit") or "",
-                 "MarketRate": float(r.get("price") or 0)} for i, r in enumerate(unit["resources"], 1)]
+                 "MarketRate": float(r.get("price") or 0), "CostTypeID": _cost_type_id(r.get("kind"))}
+                for i, r in enumerate(unit["resources"], 1)]
+    cost_fields = [_field("CostTypeID", 2), _field("Description", 0)]
+    cost_rows = [
+        {"CostTypeID": 1, "Description": "人工费"},
+        {"CostTypeID": 2, "Description": "材料费"},
+        {"CostTypeID": 3, "Description": "机械费"},
+    ]
+    norm_fields = [_field("NormItemID", 2), _field("BQItemID", 2), _field("Code", 0), _field("Description", 0),
+                   _field("Unit", 0), _field("Quantity", 8), _field("Rate", 8), _field("Amount", 8)]
+    lmm_fields = [_field("LMMDetailID", 2), _field("NormItemID", 2), _field("ResID", 2), _field("Usage", 8),
+                  _field("OriginalUsage", 8), _field("Quantity", 8)]
     sum_fields = [_field("SummaryID", 2), _field("CostCode", 0), _field("Description", 0), _field("Amount", 8),
                   _field("CostRatio", 8)]
     fees = unit.get("fees") or {}
@@ -319,7 +429,10 @@ def _tables_for_unit(unit) -> dict:
             {"database": "BusinessDB", "namespace": "", "name": "ProjectInfo", "schema": info_fields,
              "rows": [{"Code": "ProjName", "Content": unit["name"], "Description": "单位工程名称"}]},
             {"database": "BusinessDB", "namespace": "FBFX", "name": "BQItem", "schema": bq_fields, "rows": rows},
+            {"database": "BusinessDB", "namespace": "FBFX", "name": "NormItem", "schema": norm_fields, "rows": norm_rows},
+            {"database": "BusinessDB", "namespace": "FBFX", "name": "LMMDetail", "schema": lmm_fields, "rows": lmm_rows},
             {"database": "BusinessDB", "namespace": "", "name": "Resource", "schema": res_fields, "rows": res_rows},
+            {"database": "BusinessDB", "namespace": "", "name": "CostTypeDict", "schema": cost_fields, "rows": cost_rows},
             {"database": "BusinessDB", "namespace": "", "name": "Summary", "schema": sum_fields, "rows": sum_rows},
         ],
         "errors": [],
@@ -495,11 +608,10 @@ def _append_conversion(norm, text):
 
 def _convert_norm(unit, item, action):
     norm = _norm_of(item, action.get("normId"))
-    factors = {
-        "人工": float(action.get("laborFactor") if action.get("laborFactor") not in (None, "") else 1),
-        "材料": float(action.get("materialFactor") if action.get("materialFactor") not in (None, "") else 1),
-        "机械": float(action.get("machineFactor") if action.get("machineFactor") not in (None, "") else 1),
-    }
+    factors = {}
+    for key, label in (("laborFactor", "人工"), ("materialFactor", "材料"), ("machineFactor", "机械")):
+        raw = action.get(key)
+        factors[label] = 1.0 if raw in (None, "") else _number(raw, "%s系数" % label)
     if any(value <= 0 for value in factors.values()):
         raise ValueError("换算系数必须大于 0")
     changed = []
@@ -511,7 +623,7 @@ def _convert_norm(unit, item, action):
         line["usage"] = round(float(line.get("usage") or 0) * factor, 6)
         changed.append(kind_name)
     if not changed:
-        raise ValueError("系数都是 1，含量没有变化")
+        raise ValueError("这条定额没有可按当前系数换算的含量")
     labels = {"人工": "人工", "材料": "材料", "机械": "机械"}
     note = "，".join("%s×%g" % (labels[name], factors[name]) for name in ("人工", "材料", "机械") if factors[name] != 1)
     _append_conversion(norm, note)
@@ -536,6 +648,41 @@ def _replace_norm_resource(unit, item, library, action):
     _append_conversion(norm, "%s换%s" % (source, target))
 
 
+def _kind_name(value):
+    text = str(value or "")
+    if "人工" in text:
+        return "人工"
+    if "机械" in text:
+        return "机械"
+    return "材料"
+
+
+def _cost_type_id(kind):
+    if kind == "人工":
+        return 1
+    if kind == "机械":
+        return 3
+    return 2
+
+
+def _number(value, label):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("%s必须是数字" % label)
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError("%s必须是数字" % label)
+    return number
+
+
+def _next_item_id(unit):
+    used = {str(item.get("id")) for chapter in unit.get("chapters") or [] for item in chapter.get("items") or []}
+    seq = 1
+    while ("I%d" % seq) in used or str(seq) in used:
+        seq += 1
+    return "I%d" % seq
+
+
 def find_item(project, unit_id, item_id):
     for unit in project["units"]:
         if unit["id"] != unit_id and unit["name"] != unit_id:
@@ -544,7 +691,7 @@ def find_item(project, unit_id, item_id):
             for item in chapter["items"]:
                 if str(item["id"]) == str(item_id):
                     return unit, chapter, item
-    raise KeyError("未找到清单项")
+    raise ValueError("未找到清单项")
 
 
 def mutate(project, library, action: dict):
@@ -554,12 +701,15 @@ def mutate(project, library, action: dict):
         project["code"] = safe_label(action.get("code") or project.get("code") or "", project.get("code") or "")
     elif kind == "update_item":
         unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
-        for key in ("code", "name", "spec", "unit", "qty", "rate"):
+        for key in ("code", "name", "spec", "unit"):
             if key in action:
                 item[key] = action[key]
         if "qty" in action:
+            item["qty"] = _number(action["qty"], "工程量")
             for norm in item.get("norms") or []:
-                norm["qty"] = action["qty"]
+                norm["qty"] = item["qty"]
+        if "rate" in action:
+            item["rate"] = _number(action["rate"], "综合单价")
         project["priced"] = True
     elif kind == "add_item":
         unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
@@ -574,7 +724,7 @@ def mutate(project, library, action: dict):
             chapter = {"id": "C%d" % (len(unit["chapters"]) + 1), "name": chapter_name or "新分部", "items": []}
             unit["chapters"].append(chapter)
         item = {
-            "id": "I%d" % (sum(len(c["items"]) for c in unit["chapters"]) + 1),
+            "id": _next_item_id(unit),
             "code": bill.get("code") or action.get("code") or "",
             "name": bill.get("name") or action.get("name") or "新清单",
             "spec": bill.get("spec") or "",
@@ -588,7 +738,9 @@ def mutate(project, library, action: dict):
         chapter["items"] = [x for x in chapter["items"] if x is not item]
     elif kind == "apply_norm":
         unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
-        norm = next(n for n in library["norms"] if n["code"] == action["normCode"])
+        norm = next((n for n in library["norms"] if n["code"] == action.get("normCode")), None)
+        if norm is None:
+            raise ValueError("未找到定额")
         apply_library_price(unit, library)
         attach_norm(item, norm, library, float(item.get("qty") or 0))
         project["priced"] = True
@@ -616,22 +768,33 @@ def mutate(project, library, action: dict):
         unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
         for res in unit["resources"]:
             if res["code"] == action["code"]:
-                res["price"] = float(action["price"])
+                price = _number(action["price"], "市场价")
+                if price < 0:
+                    raise ValueError("市场价不能为负数")
+                res["price"] = price
         project["priced"] = True
     elif kind == "update_measure":
         unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
         for row in unit["measures"]:
             if str(row["id"]) == str(action["id"]):
-                for key in ("name", "qty", "rate", "ratio"):
+                if "name" in action:
+                    row["name"] = action["name"]
+                for key, label in (("qty", "工程量"), ("rate", "单价"), ("ratio", "费率")):
                     if key in action:
-                        row[key] = action[key]
+                        value = _number(action[key], label)
+                        if value < 0:
+                            raise ValueError("%s不能为负数" % label)
+                        row[key] = value
         project["priced"] = True
     elif kind == "update_other":
         unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
         for row in unit["others"]:
             if str(row["id"]) == str(action["id"]):
                 if "amount" in action:
-                    row["amount"] = float(action["amount"])
+                    amount = _number(action["amount"], "金额")
+                    if amount < 0:
+                        raise ValueError("金额不能为负数")
+                    row["amount"] = amount
                 if "name" in action:
                     row["name"] = action["name"]
         project["priced"] = True
@@ -653,7 +816,9 @@ def mutate(project, library, action: dict):
             raise ValueError("没有可调整的人材机")
         project["priced"] = True
     elif kind == "update_project_resource":
-        price = float(action.get("price") or 0)
+        price = _number(action.get("price"), "市场价")
+        if price < 0:
+            raise ValueError("市场价不能为负数")
         found = False
         for unit in project["units"]:
             for res in unit["resources"]:

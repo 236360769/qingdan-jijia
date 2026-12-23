@@ -173,8 +173,12 @@ def attach_norm(item, norm_def, library, item_qty):
     resources = []
     for c in contents:
         resources.append({"code": c["res"], "usage": c["usage"]})
+    used = {str(norm.get("id")) for norm in item.get("norms") or []}
+    seq = 1
+    while ("N%d" % seq) in used:
+        seq += 1
     item.setdefault("norms", []).append({
-        "id": "N%s" % (len(item["norms"]) + 1),
+        "id": "N%d" % seq,
         "code": norm_def["code"],
         "name": norm_def["name"],
         "unit": norm_def.get("unit") or item.get("unit"),

@@ -18,7 +18,14 @@ CELL = Font(name="宋体", size=10)
 
 
 def _sheet(wb, title):
-    ws = wb.create_sheet(title[:31])
+    base = title[:31] or "Sheet"
+    name = base
+    n = 2
+    while name in wb.sheetnames:
+        suffix = "_%d" % n
+        name = base[: 31 - len(suffix)] + suffix
+        n += 1
+    ws = wb.create_sheet(name)
     ws.page_setup.orientation = "portrait"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.sheet_properties.pageSetUpPr.fitToPage = True

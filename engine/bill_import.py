@@ -124,8 +124,10 @@ def read_bill_workbook(path: str | Path):
                 if name not in ("合计", "本页小计", "分部小计"):
                     chapter = name
                 continue
-            if not CODE_RE.match(code) or not name or qty is None:
+            if not CODE_RE.match(code) or not name:
                 continue
+            if qty is None:
+                qty = 0.0
             spec_idx = mapping.get("spec")
             unit_idx = mapping.get("unit")
             spec = _text(row[spec_idx]) if spec_idx is not None and spec_idx < len(row) else ""

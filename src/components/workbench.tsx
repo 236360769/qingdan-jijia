@@ -401,7 +401,7 @@ export function Workbench() {
                 {item.norms.length === 0 ? <div className="text-slate-500">尚未套定额。综合单价 {money(item.rate)}，合价 {money(item.amount)}。</div> : (
                   <div className="space-y-2">
                     {item.norms.map((norm) => (
-                      <NormEditor key={norm.id} norm={norm} resources={[...(unit.resources || []), ...(library?.resources || [])]} busy={busy} onDelete={() => post({ action: "mutate", mutate: { type: "delete_norm", unitId: unit.id, itemId: item.id, normId: norm.id } })} onConvert={(factors) => post({ action: "mutate", mutate: { type: "convert_norm", unitId: unit.id, itemId: item.id, normId: norm.id, ...factors } })} onReplace={(fromCode, toCode) => post({ action: "mutate", mutate: { type: "replace_norm_resource", unitId: unit.id, itemId: item.id, normId: norm.id, fromCode, toCode } })} />
+                      <NormEditor key={`${norm.id}-${norm.conversion || ""}-${norm.resources.map((row) => `${row.code}:${row.usage}`).join(",")}`} norm={norm} resources={[...(unit.resources || []), ...(library?.resources || [])]} busy={busy} onDelete={() => post({ action: "mutate", mutate: { type: "delete_norm", unitId: unit.id, itemId: item.id, normId: norm.id } })} onConvert={(factors) => post({ action: "mutate", mutate: { type: "convert_norm", unitId: unit.id, itemId: item.id, normId: norm.id, ...factors } })} onReplace={(fromCode, toCode) => post({ action: "mutate", mutate: { type: "replace_norm_resource", unitId: unit.id, itemId: item.id, normId: norm.id, fromCode, toCode } })} />
                     ))}
                   </div>
                 )}
@@ -463,7 +463,18 @@ function NormEditor({ norm, resources, busy, onDelete, onConvert, onReplace }: {
   const [machine, setMachine] = useState("1");
   const [fromCode, setFromCode] = useState(norm.resources[0]?.code || "");
   const [toCode, setToCode] = useState("");
+  const [factorError, setFactorError] = useState("");
   const choices = Array.from(new Map(resources.filter((row) => row.code).map((row) => [row.code, row])).values());
+  const selectedCode = norm.resources.some((row) => row.code === fromCode) ? fromCode : (norm.resources[0]?.code || "");
+  function convert() {
+    const factors = [labor, material, machine].map((value) => Number(value));
+    if (factors.some((value) => !Number.isFinite(value))) {
+      setFactorError("换算系数必须是数字");
+      return;
+    }
+    setFactorError("");
+    onConvert({ laborFactor: factors[0], materialFactor: factors[1], machineFactor: factors[2] });
+  }
   return (
     <div className="rounded border border-[#e4ebf2] p-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -480,11 +491,12 @@ function NormEditor({ norm, resources, busy, onDelete, onConvert, onReplace }: {
         <label>人工 <input className="h-6 w-14 border border-[#d5dee8] px-1" value={labor} onChange={(e) => setLabor(e.target.value)} /></label>
         <label>材料 <input className="h-6 w-14 border border-[#d5dee8] px-1" value={material} onChange={(e) => setMaterial(e.target.value)} /></label>
         <label>机械 <input className="h-6 w-14 border border-[#d5dee8] px-1" value={machine} onChange={(e) => setMachine(e.target.value)} /></label>
-        <button className="h-6 rounded border border-[#c5d0dc] px-2" disabled={busy} onClick={() => onConvert({ laborFactor: Number(labor), materialFactor: Number(material), machineFactor: Number(machine) })}>换算</button>
+        <button className="h-6 rounded border border-[#c5d0dc] px-2" disabled={busy} onClick={convert}>换算</button>
+        {factorError && <span className="text-red-700">{factorError}</span>}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-1">
         <span>替换</span>
-        <select className="h-6 rounded border border-[#d5dee8] bg-white" value={fromCode} onChange={(e) => setFromCode(e.target.value)}>
+        <select className="h-6 rounded border border-[#d5dee8] bg-white" value={selectedCode} onChange={(e) => setFromCode(e.target.value)}>
           {norm.resources.map((row) => <option key={row.code} value={row.code}>{row.code}</option>)}
         </select>
         <span>为</span>
@@ -492,7 +504,7 @@ function NormEditor({ norm, resources, busy, onDelete, onConvert, onReplace }: {
           <option value="">选择人材机</option>
           {choices.map((row) => <option key={row.code} value={row.code}>{row.code} {row.name}</option>)}
         </select>
-        <button className="h-6 rounded border border-[#c5d0dc] px-2" disabled={busy || !toCode} onClick={() => onReplace(fromCode, toCode)}>替换</button>
+        <button className="h-6 rounded border border-[#c5d0dc] px-2" disabled={busy || !toCode || !selectedCode} onClick={() => onReplace(selectedCode, toCode)}>替换</button>
       </div>
     </div>
   );

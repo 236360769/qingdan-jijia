@@ -191,6 +191,105 @@ class EngineTests(unittest.TestCase):
             self.assertAlmostEqual(float(got["qty"]), 20)
             report, data = export_workbooks(project, Path(td))
             self.assertTrue(report.exists() and data.exists())
+            self.assertEqual(len(got.get("norms") or []), 1)
+            self.assertEqual(got["norms"][0]["code"], "1-1")
+            self.assertAlmostEqual(got["norms"][0]["resources"][0]["usage"], 0.045, places=4)
+            kinds = {row["code"]: row["kind"] for row in again["units"][0]["resources"]}
+            self.assertEqual(kinds.get("R001"), "人工")
+            self.assertEqual(kinds.get("J001"), "机械")
+            self.assertGreater(got.get("labor") or 0, 0)
+            self.assertGreater(got.get("machine") or 0, 0)
+
+    def test_quota_ids_validation_and_blank_quantity(self):
+        import openpyxl
+        from bill_import import project_from_bill_workbook
+
+        lib = demo_library()
+        project = new_project("编号工程", "ID-1")
+        unit = project["units"][0]
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": lib["bills"][1], "qty": 10,
+        })
+        item = project["units"][0]["chapters"][-1]["items"][0]
+        project = mutate(project, lib, {"type": "apply_norm", "unitId": unit["id"], "itemId": item["id"], "normCode": "4-1"})
+        project = mutate(project, lib, {"type": "apply_norm", "unitId": unit["id"], "itemId": item["id"], "normCode": "1-1"})
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == item["id"])
+        project = mutate(project, lib, {"type": "delete_norm", "unitId": unit["id"], "itemId": item["id"], "normId": item["norms"][0]["id"]})
+        project = mutate(project, lib, {"type": "apply_norm", "unitId": unit["id"], "itemId": item["id"], "normCode": "5-1"})
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == item["id"])
+        ids = [norm["id"] for norm in item["norms"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        kept = item["norms"][0]["id"]
+        project = mutate(project, lib, {"type": "delete_norm", "unitId": unit["id"], "itemId": item["id"], "normId": item["norms"][1]["id"]})
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == item["id"])
+        self.assertEqual([norm["id"] for norm in item["norms"]], [kept])
+
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": lib["bills"][0], "qty": 1,
+        })
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": lib["bills"][2], "qty": 1,
+        })
+        chapter = next(c for c in project["units"][0]["chapters"] if c["id"] == unit["chapters"][0]["id"])
+        project = mutate(project, lib, {"type": "delete_item", "unitId": unit["id"], "itemId": chapter["items"][0]["id"]})
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": lib["bills"][3], "qty": 1,
+        })
+        item_ids = [it["id"] for c in project["units"][0]["chapters"] for it in c["items"]]
+        self.assertEqual(len(item_ids), len(set(item_ids)))
+
+        with self.assertRaises(ValueError):
+            mutate(project, lib, {"type": "update_item", "unitId": unit["id"], "itemId": item_ids[0], "qty": "abc"})
+        with self.assertRaises(ValueError):
+            mutate(project, lib, {"type": "update_resource", "unitId": unit["id"], "code": "R001", "price": -1})
+        with self.assertRaises(ValueError):
+            mutate(project, lib, {"type": "convert_norm", "unitId": unit["id"], "itemId": item["id"], "normId": kept, "laborFactor": "abc"})
+
+        project = mutate(project, lib, {
+            "type": "convert_norm", "unitId": unit["id"], "itemId": item["id"], "normId": kept, "laborFactor": 1.2,
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == item["id"])
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "converted.GBQ7"
+            save_gbq7(project, dest)
+            again = project_from_gbq7(dest)
+            got = next(it for c in again["units"][0]["chapters"] for it in c["items"] if it["code"] == "010401001")
+            self.assertAlmostEqual(got["norms"][0]["resources"][0]["usage"], 0.054, places=4)
+            self.assertAlmostEqual(got["amount"], item["amount"], places=2)
+
+        opened = project_from_gbq7(Path("/tmp/gbq-samples/round20.GBQ6"))
+        unit = opened["units"][0]
+        bill = next(it for c in unit["chapters"] for it in c["items"])
+        opened = mutate(opened, lib, {"type": "apply_norm", "unitId": unit["id"], "itemId": bill["id"], "normCode": "1-1"})
+        bill = next(it for c in opened["units"][0]["chapters"] for it in c["items"] if it["id"] == bill["id"])
+        opened = mutate(opened, lib, {
+            "type": "convert_norm", "unitId": unit["id"], "itemId": bill["id"],
+            "normId": bill["norms"][0]["id"], "laborFactor": 1.2,
+        })
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "opened.GBQ6"
+            save_gbq7(opened, dest, Path("/tmp/gbq-samples/round20.GBQ6"))
+            again = project_from_gbq7(dest)
+            got = next(it for c in again["units"][0]["chapters"] for it in c["items"] if it["id"] == bill["id"])
+            self.assertEqual(len(got.get("norms") or []), 1)
+            self.assertAlmostEqual(got["norms"][0]["resources"][0]["usage"], 0.054, places=4)
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "blank.xlsx"
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "F-15-1"
+            ws.append(["项目编码", "项目名称", "项目特征", "计量单位", "工程量"])
+            ws.append(["031001006008", "塑料管", "DN100", "m", None])
+            wb.save(path)
+            imported = project_from_bill_workbook(path)
+            got = imported["units"][0]["chapters"][0]["items"][0]
+            self.assertEqual(got["code"], "031001006008")
+            self.assertEqual(got["qty"], 0)
 
 
 if __name__ == "__main__":
