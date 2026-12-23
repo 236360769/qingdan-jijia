@@ -6,7 +6,7 @@
 
 ## 下载安装
 
-桌面版可在 macOS 和 Windows 10 / 11 上直接使用，不需要另外安装 Node.js 或 Python。安装包在 GitHub Releases：
+桌面版可在 macOS 和 Windows 10 / 11 上直接使用，不需要另外安装 Node.js 或 Python。安装包在 [GitHub Releases](https://github.com/236360769/qingdan-jijia/releases/tag/desktop-latest)：
 
 - Windows 10 / 11 64 位：`qingdan-jijia-windows-x64.exe`
 - Apple 芯片 Mac：`qingdan-jijia-macOS-arm64.zip`
