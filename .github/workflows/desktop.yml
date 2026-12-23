@@ -79,7 +79,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: release/*
+          path: |
+            release/qingdan-jijia-*.exe
+            release/qingdan-jijia-*.zip
           if-no-files-found: error
 
   release:
@@ -97,7 +99,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          find packages -type f \( -name '*.exe' -o -name '*.zip' \) -exec cp {} dist/ \;
+          find packages -type f \( -name 'qingdan-jijia-windows-x64.exe' -o -name 'qingdan-jijia-windows-x64.zip' -o -name 'qingdan-jijia-macOS-arm64.zip' -o -name 'qingdan-jijia-macOS-x64.zip' \) -exec cp {} dist/ \;
+          test "$(find dist -type f | wc -l)" -eq 4
           ls -lh dist
 
       - name: Publish release
