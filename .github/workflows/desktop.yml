@@ -72,6 +72,9 @@ jobs:
       - name: Build web app
         run: npm run build
 
+      - name: Write build info
+        run: node scripts/write-build-info.mjs
+
       - name: Prepare desktop files
         run: node scripts/prepare-desktop.mjs
 
@@ -86,6 +89,8 @@ jobs:
           set -euo pipefail
           found="$(find release -path '*standalone/node_modules/next/package.json' | head -n 1)"
           test -n "$found"
+          info="$(find release -name 'build-info.json' | head -n 1)"
+          test -n "$info"
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
@@ -101,6 +106,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download packages
         uses: actions/download-artifact@v4
         with:
@@ -113,12 +121,15 @@ jobs:
           mkdir -p dist
           find packages -type f \( -name 'qingdan-jijia-windows-x64.exe' -o -name 'qingdan-jijia-windows-x64.zip' -o -name 'qingdan-jijia-macOS-arm64.zip' -o -name 'qingdan-jijia-macOS-x64.zip' \) -exec cp {} dist/ \;
           test "$(find dist -type f | wc -l)" -eq 4
+          node scripts/write-build-info.mjs
+          cp build-info.json dist/latest.json
           ls -lh dist
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-latest
+          target_commitish: ${{ github.sha }}
           name: 清单计价桌面版
           body: |
             可在 macOS 与 Windows 10 / 11 上使用的清单计价桌面版。
@@ -128,7 +139,16 @@ jobs:
             - Intel 芯片 Mac：下载 `qingdan-jijia-macOS-x64.zip`。
 
             Mac 版未做 Apple 公证。首次打开如提示无法验证开发者，请右键应用并选择“打开”。
+            安装 0.2.0 及以后的版本后，软件会在有新版本时提醒下载。
           files: dist/*
           fail_on_unmatched_files: true
+          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point release tag at this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git tag -f desktop-latest "$GITHUB_SHA"
+          git push origin "refs/tags/desktop-latest" --force

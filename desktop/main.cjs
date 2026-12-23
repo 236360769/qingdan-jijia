@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, session } = require("electron");
+const { app, BrowserWindow, dialog, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -13,6 +13,15 @@ let desktopToken = "";
 function resourcePath(...parts) {
   if (app.isPackaged) return path.join(process.resourcesPath, ...parts);
   return path.join(__dirname, "..", ...parts);
+}
+
+function allowedReleaseUrl(target) {
+  try {
+    const url = new URL(target);
+    return url.protocol === "https:" && url.hostname === "github.com" && url.pathname.startsWith("/236360769/qingdan-jijia/releases");
+  } catch {
+    return false;
+  }
 }
 
 function engineBinary() {
@@ -79,6 +88,8 @@ async function startServer() {
       HOSTNAME: "127.0.0.1",
       QINGDAN_DATA_DIR: dataDir,
       QINGDAN_DESKTOP_TOKEN: desktopToken,
+      QINGDAN_PACKAGED: app.isPackaged ? "1" : "0",
+      QINGDAN_BUILD_INFO: resourcePath("build-info.json"),
       ...(engine ? { QINGDAN_ENGINE: engine } : {}),
     },
     stdio: "ignore",
@@ -117,10 +128,15 @@ async function createWindow() {
     },
   });
   const origin = new URL(url).origin;
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (allowedReleaseUrl(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
   mainWindow.webContents.on("will-navigate", (event, target) => {
     try {
-      if (new URL(target).origin !== origin) event.preventDefault();
+      if (new URL(target).origin === origin) return;
+      event.preventDefault();
+      if (allowedReleaseUrl(target)) void shell.openExternal(target);
     } catch {
       event.preventDefault();
     }

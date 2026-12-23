@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync } from "node:fs";
 import path from "node:path";
 
@@ -11,6 +12,15 @@ if (!existsSync(server)) {
 if (!existsSync(nextModule)) {
   throw new Error("独立运行目录缺少 Next.js，请重新执行 npm run build");
 }
+const wrote = spawnSync(process.execPath, [path.join(root, "scripts", "write-build-info.mjs")], { cwd: root, stdio: "inherit" });
+if (wrote.status !== 0) {
+  throw new Error("没有写出版本信息");
+}
+const buildInfo = path.join(root, "build-info.json");
+if (!existsSync(buildInfo)) {
+  throw new Error("缺少版本信息");
+}
+cpSync(buildInfo, path.join(standalone, "build-info.json"));
 const publicDir = path.join(root, "public");
 if (existsSync(publicDir)) {
   cpSync(publicDir, path.join(standalone, "public"), { recursive: true });

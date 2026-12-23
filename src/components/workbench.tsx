@@ -23,11 +23,24 @@ type Project = {
   units: Unit[]; checks?: Check[]; resources?: Resource[];
 };
 type Library = { name: string; demo: boolean; bills: { code: string; name: string; unit: string; spec: string; chapter: string }[]; norms: { code: string; name: string; unit: string; chapter: string }[]; resources?: Resource[] };
+type UpdateInfo = { updateAvailable?: boolean; downloadUrl?: string; pageUrl?: string; latest?: { version?: string; builtAt?: string } | null; checked?: boolean };
 
 const tabs = ["分部分项", "措施项目", "其他项目", "人材机汇总", "费用汇总", "项目人材机", "编制检查"] as const;
 
 function money(n: number | undefined) {
   return (n || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function safeDownload(url?: string) {
+  const fallback = "https://github.com/236360769/qingdan-jijia/releases/tag/desktop-latest";
+  if (!url) return fallback;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" && parsed.hostname === "github.com" && parsed.pathname.startsWith("/236360769/qingdan-jijia/releases")) return url;
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }
 
 export function Workbench() {
@@ -47,6 +60,8 @@ export function Workbench() {
   const [priceKind, setPriceKind] = useState("全部");
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [editEpoch, setEditEpoch] = useState(0);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateHidden, setUpdateHidden] = useState(false);
   const applyRef = useRef<(data: { ok?: boolean; error?: string; project?: Project | null; library?: Library; canUndo?: boolean; canRedo?: boolean; reuseCount?: number }) => Promise<void>>(async () => {});
 
   const unit = project?.units.find((u) => u.id === unitId) || project?.units[0];
@@ -99,6 +114,30 @@ export function Workbench() {
       if (data.project?.name) setNewName(data.project.name);
       if (data.project?.units?.[0]) setUnitId(data.project.units[0].id);
     }).catch(() => setError("无法连接计价引擎"));
+  }, []);
+
+  useEffect(() => {
+    let stop = false;
+    async function look(fresh = false) {
+      try {
+        const res = await fetch(fresh ? "/api/update?fresh=1" : "/api/update");
+        const data = await res.json() as UpdateInfo & { ok?: boolean };
+        if (stop || !data.ok) return;
+        setUpdate(data);
+        if (data.updateAvailable) {
+          const stamp = data.latest?.builtAt || data.latest?.version || "1";
+          setUpdateHidden(sessionStorage.getItem("qingdan-update-hidden") === stamp);
+        }
+      } catch {
+        if (fresh && !stop) setError("暂时无法检查更新");
+      }
+    }
+    void look();
+    const timer = window.setInterval(() => { void look(true); }, 6 * 60 * 60 * 1000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -177,6 +216,34 @@ export function Workbench() {
     setTab("分部分项");
   }
 
+  async function checkUpdate() {
+    setBusy(true);
+    setNotice("");
+    try {
+      const res = await fetch("/api/update?fresh=1");
+      const data = await res.json() as UpdateInfo & { ok?: boolean; error?: string };
+      if (!data.ok) {
+        setError(data.error || "暂时无法检查更新");
+        return;
+      }
+      setUpdate(data);
+      setUpdateHidden(false);
+      if (data.updateAvailable) setNotice("发现新版本，请下载安装。");
+      else if (data.checked) setNotice("当前已是最新版本。");
+      else setNotice("暂时无法检查更新，请稍后重试。");
+    } catch {
+      setError("暂时无法检查更新");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function hideUpdate() {
+    const stamp = update?.latest?.builtAt || update?.latest?.version || "1";
+    sessionStorage.setItem("qingdan-update-hidden", stamp);
+    setUpdateHidden(true);
+  }
+
   const bills = (library?.bills || []).filter((b) => !query || b.code.includes(query) || b.name.includes(query));
   const norms = (library?.norms || []).filter((n) => !query || n.code.includes(query) || n.name.includes(query));
   const checks = project?.checks || [];
@@ -187,6 +254,9 @@ export function Workbench() {
         <div className="text-[15px] font-semibold tracking-wide">清单计价</div>
         <div className="hidden h-4 w-px bg-white/30 sm:block" />
         <div className="min-w-0 flex-1 truncate text-[13px] text-white/90">{project ? project.name : "未打开工程"}</div>
+        {update?.updateAvailable && (
+          <button className="rounded bg-[#f2c14e] px-2 py-0.5 text-[12px] font-medium text-[#1a4f86]" onClick={() => setUpdateHidden(false)}>有新版本</button>
+        )}
         <div className="shrink-0 text-[13px]">工程造价 <span className="ml-1 text-[15px] font-semibold">{money(project?.total)}</span> 元</div>
       </header>
 
@@ -199,6 +269,7 @@ export function Workbench() {
           <Tool disabled={!project || busy} onClick={() => download("gbq7", `${project?.name || "工程"}.${project?.format === "GBQ6" ? "GBQ6" : "GBQ7"}`)}>保存</Tool>
           <Tool disabled={!project || busy} onClick={() => download("report", "报表式.xlsx")}>报表</Tool>
           <Tool disabled={!project || busy} onClick={() => download("data", "数据簿.xlsx")}>数据</Tool>
+          <Tool disabled={busy} onClick={() => void checkUpdate()}>检查更新</Tool>
         </Ribbon>
         <Ribbon title="编制">
           <Tool disabled={!canUndo || busy} onClick={() => post({ action: "undo" })}>撤销</Tool>
@@ -216,6 +287,13 @@ export function Workbench() {
         </Ribbon>
       </div>
 
+      {update?.updateAvailable && !updateHidden && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-amber-950">
+          <span>发现新版本{update.latest?.version && update.latest.version !== "0.0.0" ? ` ${update.latest.version}` : ""}，请下载安装后再打开软件。</span>
+          <a className="inline-flex h-7 items-center rounded border border-[#1a4f86] bg-[#1a4f86] px-2 text-white" href={safeDownload(update.downloadUrl || update.pageUrl)} target="_blank" rel="noreferrer">下载更新</a>
+          <button className="h-7 rounded border border-amber-300 bg-white px-2" onClick={hideUpdate}>稍后</button>
+        </div>
+      )}
       {error && <div className="border-b border-red-200 bg-red-50 px-3 py-1.5 text-red-700">{error}</div>}
       {notice && <div className="border-b border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-800">{notice}</div>}
 

@@ -16,6 +16,8 @@ Windows 下载安装程序后按提示安装，或解压 zip 后运行其中的�
 
 工程数据保存在本机用户目录中。关闭软件后再打开，可以继续刚才的工程。
 
+从 0.2.0 起，桌面版启动后会检查 GitHub 上的最新安装包。发现更新时，窗口顶部会提示下载；也可以在“文件”里点“检查更新”。请先安装这一版，之后的更新才会自动提醒。
+
 ## 使用
 
 1. 新建工程，打开 `.GBQ6` / `.GBQ7`，或导入招标清单 Excel。内部模型第 19、20、21 版可以打开；更早的第 11 版会提示暂不支持。
@@ -74,7 +76,7 @@ npx electron-builder --mac zip
 npx electron-builder --win nsis zip
 ```
 
-Mac 安装包只能在 Mac 上生成，Windows 安装包只能在 Windows 上生成。推送到 `main` 后，GitHub Actions 会分别构建并更新桌面版 Release。
+Mac 安装包只能在 Mac 上生成，Windows 安装包只能在 Windows 上生成。推送到 `main` 后，GitHub Actions 会分别构建并更新桌面版 Release，同时发布 `latest.json` 供已安装的软件检查更新。
 
 ## 引擎自检
 

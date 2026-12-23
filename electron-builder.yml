@@ -7,6 +7,8 @@ files:
   - desktop/**/*
   - package.json
 extraResources:
+  - from: build-info.json
+    to: build-info.json
   - from: .next/standalone
     to: standalone
   # electron-builder skips a top-level node_modules directory, and the standalone server needs it.

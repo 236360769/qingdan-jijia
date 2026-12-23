@@ -49,3 +49,4 @@ __pycache__/
 /dist-engine/
 /build-engine/
 /release/
+/build-info.json
