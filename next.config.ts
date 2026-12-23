@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  output: "standalone",
+  outputFileTracingExcludes: {
+    "/*": ["./dist-engine/**/*", "./build-engine/**/*", "./release/**/*", "./desktop/**/*"],
+    "next-server": ["./dist-engine/**/*", "./build-engine/**/*", "./release/**/*", "./desktop/**/*"],
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

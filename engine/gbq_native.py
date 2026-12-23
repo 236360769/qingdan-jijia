@@ -10,7 +10,9 @@ import sys
 import zipfile
 from pathlib import Path
 
-PARSER_DIR = Path(__file__).resolve().parent / "vendor" / "parser"
+from runtime_paths import parser_dir
+
+PARSER_DIR = parser_dir()
 if str(PARSER_DIR) not in sys.path:
     sys.path.insert(0, str(PARSER_DIR))
 

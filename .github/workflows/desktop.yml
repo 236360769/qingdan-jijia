@@ -1,0 +1,119 @@
+name: Desktop builds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: qingdan-jijia-windows-x64
+            builder: --win nsis zip --x64
+          - os: macos-latest
+            artifact: qingdan-jijia-macos-arm64
+            builder: --mac zip --arm64
+          - os: macos-15-intel
+            artifact: qingdan-jijia-macos-x64
+            builder: --mac zip --x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        run: python -m pip install openpyxl==3.1.5 pyinstaller==6.11.1
+
+      - name: Install Node packages
+        run: npm ci
+
+      - name: Write icon
+        run: python scripts/write_icon.py
+
+      - name: Freeze pricing engine
+        run: python scripts/build_engine.py
+
+      - name: Smoke test engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ENGINE="dist-engine/qingdan-engine/qingdan-engine.exe"
+          else
+            ENGINE="dist-engine/qingdan-engine/qingdan-engine"
+          fi
+          SESSION="$(mktemp -d)"
+          "$ENGINE" new --session "$SESSION" --name "桌面自检" --code "D-1" > engine-new.json
+          python -c "import json; data=json.load(open('engine-new.json', encoding='utf-8')); assert data.get('ok') is True, data"
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Prepare desktop files
+        run: node scripts/prepare-desktop.mjs
+
+      - name: Package desktop app
+        run: npx electron-builder ${{ matrix.builder }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: packages
+
+      - name: Collect installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find packages -type f \( -name '*.exe' -o -name '*.zip' \) -exec cp {} dist/ \;
+          ls -lh dist
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-latest
+          name: 清单计价桌面版
+          body: |
+            可在 macOS 与 Windows 10 / 11 上使用的清单计价桌面版。
+
+            - Windows 10 / 11 64 位：下载 `qingdan-jijia-windows-x64.exe` 安装，或解压 zip 后运行。
+            - Apple 芯片 Mac：下载 `qingdan-jijia-macOS-arm64.zip`。
+            - Intel 芯片 Mac：下载 `qingdan-jijia-macOS-x64.zip`。
+
+            Mac 版未做 Apple 公证。首次打开如提示无法验证开发者，请右键应用并选择“打开”。
+          files: dist/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

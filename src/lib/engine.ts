@@ -1,14 +1,29 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { cookies } from "next/headers";
 
-const ROOT = path.join(process.cwd(), "engine");
-const SESSION_ROOT = path.resolve("/tmp", "gbq7-sessions");
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const ENGINE_TIMEOUT_MS = 120000;
 
 export const MAX_GBQ7_BYTES = 80 * 1024 * 1024;
 export const MAX_LIBRARY_BYTES = 20 * 1024 * 1024;
+
+function sessionRoot() {
+  const configured = process.env.QINGDAN_DATA_DIR;
+  if (configured) return path.resolve(configured);
+  return path.resolve(os.tmpdir(), "gbq7-sessions");
+}
+
+function engineRoot() {
+  return process.env.QINGDAN_ENGINE_DIR || path.join(process.cwd(), "engine");
+}
+
+function pythonCommand() {
+  if (process.env.QINGDAN_PYTHON) return process.env.QINGDAN_PYTHON;
+  return process.platform === "win32" ? "python" : "python3";
+}
 
 export function uploadTooLarge(request: Request, file: File, limit: number) {
   const declared = Number(request.headers.get("content-length") || 0);
@@ -30,8 +45,9 @@ export async function sessionDir() {
   const jar = await cookies();
   const raw = jar.get("gbq_session")?.value || "";
   const id = SESSION_ID.test(raw) ? raw : crypto.randomUUID();
-  const dir = path.resolve(SESSION_ROOT, id);
-  if (dir !== path.join(SESSION_ROOT, id) || !dir.startsWith(SESSION_ROOT + path.sep)) {
+  const root = sessionRoot();
+  const dir = path.resolve(root, id);
+  if (dir !== path.join(root, id) || !dir.startsWith(root + path.sep)) {
     throw new Error("会话目录无效");
   }
   await mkdir(dir, { recursive: true });
@@ -40,20 +56,33 @@ export async function sessionDir() {
 
 export function runEngine(args: string[]) {
   return new Promise<{ code: number; data: Record<string, unknown> }>((resolve, reject) => {
-    const child = spawn("python3", [path.join(ROOT, "cli.py"), ...args], {
-      cwd: ROOT,
-      env: { ...process.env, PYTHONPATH: ROOT },
+    const frozen = process.env.QINGDAN_ENGINE;
+    const root = engineRoot();
+    const command = frozen || pythonCommand();
+    const commandArgs = frozen ? args : [path.join(root, "cli.py"), ...args];
+    const child = spawn(/* turbopackIgnore: true */ command, commandArgs, {
+      cwd: frozen ? path.dirname(frozen) : root,
+      env: { ...process.env, PYTHONPATH: root, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
+      windowsHide: true,
     });
     let out = "";
     let err = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("计价引擎超时"));
+    }, ENGINE_TIMEOUT_MS);
     child.stdout.on("data", (chunk) => {
       out += chunk.toString();
     });
     child.stderr.on("data", (chunk) => {
       err += chunk.toString();
     });
-    child.on("error", reject);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     child.on("close", (code) => {
+      clearTimeout(timer);
       try {
         const data = JSON.parse(out || "{}") as Record<string, unknown>;
         resolve({ code: code ?? 1, data });

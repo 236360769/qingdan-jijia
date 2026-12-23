@@ -1,0 +1,31 @@
+appId: com.qingdan.jijia
+productName: 清单计价
+copyright: 清单计价
+directories:
+  output: release
+files:
+  - desktop/**/*
+  - package.json
+extraResources:
+  - from: .next/standalone
+    to: standalone
+  - from: dist-engine/qingdan-engine
+    to: engine
+mac:
+  category: public.app-category.business
+  icon: desktop/icon.png
+  identity: null
+  target:
+    - zip
+  artifactName: qingdan-jijia-macOS-${arch}.${ext}
+win:
+  icon: desktop/icon.png
+  target:
+    - nsis
+    - zip
+  artifactName: qingdan-jijia-windows-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: 清单计价
+  uninstallDisplayName: 清单计价

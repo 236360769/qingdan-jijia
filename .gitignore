@@ -44,3 +44,8 @@ next-env.d.ts
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# desktop packaging
+/dist-engine/
+/build-engine/
+/release/
