@@ -33,6 +33,22 @@ function engineBinary() {
   return candidates.find((candidate) => fs.existsSync(candidate)) || "";
 }
 
+function bundledPython() {
+  const candidates = [
+    resourcePath("engine", "python", "bin", "python3"),
+    path.join(__dirname, "..", "dist-engine", "qingdan-engine", "python", "bin", "python3"),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) || "";
+}
+
+function bundledEngineDir() {
+  const candidates = [
+    resourcePath("engine", "src"),
+    path.join(__dirname, "..", "dist-engine", "qingdan-engine", "src"),
+  ];
+  return candidates.find((candidate) => fs.existsSync(path.join(candidate, "cli.py"))) || "";
+}
+
 function standaloneDir() {
   if (app.isPackaged) return resourcePath("standalone");
   return path.join(__dirname, "..", ".next", "standalone");
@@ -76,6 +92,8 @@ async function startServer() {
   }
   const port = await freePort();
   const engine = engineBinary();
+  const python = engine ? "" : bundledPython();
+  const engineDir = engine ? "" : bundledEngineDir();
   const dataDir = path.join(app.getPath("userData"), "sessions");
   fs.mkdirSync(dataDir, { recursive: true });
   desktopToken = crypto.randomBytes(32).toString("hex");
@@ -91,6 +109,7 @@ async function startServer() {
       QINGDAN_PACKAGED: app.isPackaged ? "1" : "0",
       QINGDAN_BUILD_INFO: resourcePath("build-info.json"),
       ...(engine ? { QINGDAN_ENGINE: engine } : {}),
+      ...(!engine && python && engineDir ? { QINGDAN_PYTHON: python, QINGDAN_ENGINE_DIR: engineDir } : {}),
     },
     stdio: "ignore",
     windowsHide: true,

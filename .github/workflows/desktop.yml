@@ -21,12 +21,14 @@ jobs:
           - os: windows-latest
             artifact: qingdan-jijia-windows-x64
             builder: --win nsis zip --x64
-          - os: macos-26
+          - os: macos-15-intel
             artifact: qingdan-jijia-macos-arm64
             builder: --mac zip --arm64
+            target_arch: arm64
           - os: macos-15-intel
             artifact: qingdan-jijia-macos-x64
             builder: --mac zip --x64
+            target_arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -53,7 +55,9 @@ jobs:
         run: python scripts/write_icon.py
 
       - name: Freeze pricing engine
-        run: python scripts/build_engine.py
+        env:
+          QINGDAN_TARGET_ARCH: ${{ matrix.target_arch }}
+        run: python scripts/prepare_engine.py
 
       - name: Smoke test engine
         shell: bash
@@ -64,9 +68,15 @@ jobs:
           else
             ENGINE="dist-engine/qingdan-engine/qingdan-engine"
           fi
-          SESSION="$(mktemp -d)"
-          "$ENGINE" new --session "$SESSION" --name "桌面自检" --code "D-1" > engine-new.json
-          python -c "import json; data=json.load(open('engine-new.json', encoding='utf-8')); assert data.get('ok') is True, data"
+          if [ -x "$ENGINE" ] || [ -f "$ENGINE" ]; then
+            SESSION="$(mktemp -d)"
+            "$ENGINE" new --session "$SESSION" --name "桌面自检" --code "D-1" > engine-new.json
+            python -c "import json; data=json.load(open('engine-new.json', encoding='utf-8')); assert data.get('ok') is True, data"
+          else
+            test -x dist-engine/qingdan-engine/python/bin/python3
+            file dist-engine/qingdan-engine/python/bin/python3 | grep -q arm64
+            test -f dist-engine/qingdan-engine/src/cli.py
+          fi
           PYTHONPATH=engine python -m unittest engine.test_engine
 
       - name: Build web app
@@ -76,7 +86,11 @@ jobs:
         run: node scripts/write-build-info.mjs
 
       - name: Prepare desktop files
-        run: node scripts/prepare-desktop.mjs
+        env:
+          QINGDAN_TARGET_ARCH: ${{ matrix.target_arch }}
+        run: |
+          node scripts/prepare-desktop.mjs
+          node scripts/retarget-native.mjs
 
       - name: Package desktop app
         run: npx electron-builder ${{ matrix.builder }} --publish never
@@ -91,6 +105,8 @@ jobs:
           test -n "$found"
           info="$(find release -name 'build-info.json' | head -n 1)"
           test -n "$info"
+          engine="$(find release \\( -name 'qingdan-engine' -o -name 'qingdan-engine.exe' -o -path '*/engine/python/bin/python3' \\) | head -n 1)"
+          test -n "$engine"
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
