@@ -74,7 +74,7 @@ jobs:
             python -c "import json; data=json.load(open('engine-new.json', encoding='utf-8')); assert data.get('ok') is True, data"
           else
             test -x dist-engine/qingdan-engine/python/bin/python3
-            file dist-engine/qingdan-engine/python/bin/python3 | grep -q arm64
+            file -L dist-engine/qingdan-engine/python/bin/python3 | grep -q arm64
             test -f dist-engine/qingdan-engine/src/cli.py
           fi
           PYTHONPATH=engine python -m unittest engine.test_engine
