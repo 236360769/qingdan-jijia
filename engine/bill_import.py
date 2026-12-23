@@ -77,6 +77,13 @@ def read_bill_workbook(path: str | Path):
     import openpyxl
 
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    try:
+        return _read_bill_workbook(path, wb)
+    finally:
+        wb.close()
+
+
+def _read_bill_workbook(path, wb):
     units = []
     project_name = ""
     scanned = 0

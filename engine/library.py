@@ -64,6 +64,13 @@ def import_library_xlsx(path: str | Path) -> dict:
     import openpyxl
 
     wb = openpyxl.load_workbook(path, data_only=True)
+    try:
+        return _import_library_workbook(path, wb)
+    finally:
+        wb.close()
+
+
+def _import_library_workbook(path, wb) -> dict:
     missing = [name for name in SHEETS if name not in wb.sheetnames]
     if missing:
         raise ValueError("缺少工作表: " + "、".join(missing))

@@ -42,6 +42,7 @@ class EngineTests(unittest.TestCase):
             wb = openpyxl.load_workbook(path)
             wb["清单库"].append(["010101001", "重复", "m2", "", ""])
             wb.save(path)
+            wb.close()
             with self.assertRaises(ValueError):
                 import_library_xlsx(path)
 
@@ -174,6 +175,7 @@ class EngineTests(unittest.TestCase):
             ws.append([None, None, "门窗工程", None, None, None, None])
             ws.append([1, "010805005001", "卧室门", "成品木门", None, "樘", 2])
             wb.save(path)
+            wb.close()
             imported = project_from_bill_workbook(path)
             got = imported["units"][0]["chapters"][0]["items"][0]
             self.assertEqual(imported["units"][0]["name"], "样板房")
@@ -227,6 +229,7 @@ class EngineTests(unittest.TestCase):
             self.assertTrue(report.exists() and data.exists())
             exported = openpyxl.load_workbook(data)
             codes = [row[1] for row in exported["09_人材机资源"].iter_rows(min_row=2, values_only=True)]
+            exported.close()
             self.assertIn(original, codes)
             self.assertNotIn(original + "\x1f", codes)
             self.assertEqual(len(got.get("norms") or []), 1)
@@ -334,6 +337,7 @@ class EngineTests(unittest.TestCase):
             ws.append(["项目编码", "项目名称", "项目特征", "计量单位", "工程量"])
             ws.append(["031001006008", "塑料管", "DN100", "m", None])
             wb.save(path)
+            wb.close()
             imported = project_from_bill_workbook(path)
             got = imported["units"][0]["chapters"][0]["items"][0]
             self.assertEqual(got["code"], "031001006008")
@@ -397,16 +401,24 @@ class EngineTests(unittest.TestCase):
             ws.append(["项目编码", "项目名称", "项目特征", "计量单位", "工程量"])
             ws.append(["031001006008", "塑料管", "DN100", "m", -8])
             wb.save(path)
+            wb.close()
             with self.assertRaises(ValueError):
                 project_from_bill_workbook(path)
             report, data = export_workbooks(project, Path(td) / "export")
             for book in (report, data):
                 loaded = openpyxl.load_workbook(book)
-                for sheet in loaded.worksheets:
-                    for row in sheet.iter_rows():
-                        for cell in row:
-                            self.assertNotEqual(cell.data_type, "f", cell.value)
-            names = [cell.value for row in openpyxl.load_workbook(data)["04_分部分项清单"].iter_rows(min_row=2) for cell in row]
+                try:
+                    for sheet in loaded.worksheets:
+                        for row in sheet.iter_rows():
+                            for cell in row:
+                                self.assertNotEqual(cell.data_type, "f", cell.value)
+                finally:
+                    loaded.close()
+            loaded = openpyxl.load_workbook(data)
+            try:
+                names = [cell.value for row in loaded["04_分部分项清单"].iter_rows(min_row=2) for cell in row]
+            finally:
+                loaded.close()
             self.assertTrue(any(isinstance(value, str) and "HYPERLINK" in value for value in names))
 
     def test_rejects_unsafe_and_oversized_zip(self):
