@@ -1,0 +1,423 @@
+# -*- coding: utf-8 -*-
+"""Create, open, edit and save GBQ7 pricing projects."""
+from __future__ import annotations
+
+import json
+import zipfile
+from copy import deepcopy
+from pathlib import Path
+
+from gbq_native import NativeReadError, read_gbq7
+from gbq_model import Model
+from gsp_writer import GSPWriteError, write_gsp
+from library import demo_library
+from pricing import attach_norm, apply_library_price, recalc
+
+ENGINE = Path(__file__).resolve().parent
+
+
+def _field(name, dtype, kind=0):
+    return {"name": name, "caption": name, "kind": kind, "data_type": dtype,
+            "type_flag": 0, "base_attributes": ["", name, "", "", ""]}
+
+
+def _blank_unit(name, member):
+    return {
+        "id": member,
+        "name": name,
+        "member": member,
+        "vatRatio": 9,
+        "chapters": [],
+        "measures": [
+            {"id": "M0", "kind": "title", "code": "", "name": "措施项目", "style": "", "qty": 0, "rate": 0, "ratio": 0, "amount": 0},
+            {"id": "M1", "kind": "item", "code": "011707001", "name": "安全文明施工", "style": "rate",
+             "base": "A", "ratio": 3.5, "qty": 0, "rate": 0, "amount": 0, "safe": True},
+            {"id": "M2", "kind": "item", "code": "011701001", "name": "脚手架", "style": "qty",
+             "qty": 1, "rate": 0, "ratio": 0, "amount": 0, "safe": False},
+        ],
+        "others": [
+            {"id": "O1", "name": "暂列金额", "amount": 0, "notSum": False, "remark": ""},
+            {"id": "O2", "name": "专业工程暂估价", "amount": 0, "notSum": False, "remark": ""},
+            {"id": "O3", "name": "计日工", "amount": 0, "notSum": False, "remark": ""},
+            {"id": "O4", "name": "总承包服务费", "amount": 0, "notSum": False, "remark": ""},
+        ],
+        "resources": deepcopy(demo_library()["resources"]),
+        "fees": {},
+    }
+
+
+def new_project(name="新建工程", code="GC-001"):
+    unit = _blank_unit("建筑工程", "GSPFiles/GBQ_1.GSP")
+    chapter = {"id": "C1", "name": "土石方工程", "items": []}
+    unit["chapters"].append(chapter)
+    project = {
+        "name": name,
+        "code": code,
+        "sourceName": "",
+        "priced": False,
+        "units": [unit],
+        "libraryName": "演示库",
+    }
+    return recalc(project)
+
+
+def _native_rows(parsed, ns, table):
+    for t in parsed.get("tables") or []:
+        if t.get("database") == "BusinessDB" and (t.get("namespace") or "") == ns and t.get("name") == table:
+            return t
+    return None
+
+
+def project_from_gbq7(path: Path) -> dict:
+    native = read_gbq7(path)
+    if native["errors"]:
+        raise NativeReadError("解析未完整: %s" % native["errors"][0])
+    model = Model(native["parsed"], native)
+    units = []
+    for u in model.units:
+        parsed = native["parsed"][u["member"]]
+        unit = _blank_unit(u["name"], u["member"])
+        unit["resources"] = []
+        for r in u.get("resources") or []:
+            if not r.get("code"):
+                continue
+            unit["resources"].append({
+                "code": r.get("code"),
+                "name": r.get("desc") or r.get("code"),
+                "spec": "",
+                "unit": r.get("unit") or "",
+                "price": float(r.get("market_rate") or r.get("budget_rate") or 0),
+                "kind": r.get("cost_type") or "材料",
+            })
+        if not unit["resources"]:
+            unit["resources"] = deepcopy(demo_library()["resources"])
+        chapters = []
+        chapter_map = {}
+        for ch in u.get("chapters") or []:
+            node = {"id": str(ch["id"]), "name": ch.get("desc") or "分部", "items": []}
+            chapters.append(node)
+            chapter_map[ch["id"]] = node
+        if not chapters:
+            chapters = [{"id": "C1", "name": "分部分项", "items": []}]
+        raw_items = {str(r.get("BQItemID")): r for r in ((_native_rows(parsed, "FBFX", "BQItem") or {}).get("rows") or [])}
+        for item in u.get("items") or []:
+            node = chapter_map.get(item.get("title_id")) or chapters[0]
+            raw = raw_items.get(str(item.get("bqitem_id"))) or {}
+            node["items"].append({
+                "id": str(item.get("bqitem_id")),
+                "code": item.get("code") or "",
+                "name": item.get("description") or "",
+                "spec": item.get("spec") or "",
+                "unit": item.get("unit") or "",
+                "qty": item.get("quantity") or 0,
+                "rate": float(raw.get("Rate") or 0),
+                "amount": float(raw.get("Amount") or 0),
+                "norms": [],
+            })
+        unit["chapters"] = chapters
+        measures = []
+        for m in (u.get("measures") or {}).get("rows") or []:
+            measures.append({
+                "id": str(m.get("id") or m.get("seq")),
+                "kind": "title" if m.get("kind") == "title" else "item",
+                "code": m.get("code") or "",
+                "name": m.get("name") or "",
+                "style": "rate" if m.get("esti_style") == 1 else "qty",
+                "base": "A",
+                "ratio": float(m.get("rate") or 0),
+                "qty": float(m.get("quantity") or 0),
+                "rate": 0,
+                "amount": 0,
+                "safe": "安全" in (m.get("name") or ""),
+            })
+        if measures:
+            unit["measures"] = measures
+        others = []
+        for o in u.get("other_items") or []:
+            if o.get("hidden"):
+                continue
+            others.append({
+                "id": str(o.get("other_item_id")),
+                "name": o.get("name") or "",
+                "amount": float(o.get("amount") or 0),
+                "notSum": bool(o.get("not_sum")),
+                "remark": o.get("remark") or "",
+            })
+        if others:
+            unit["others"] = others
+        vat = u.get("vat") or {}
+        if vat.get("ratio") not in (None, ""):
+            try:
+                unit["vatRatio"] = float(vat.get("ratio"))
+            except (TypeError, ValueError):
+                pass
+        # Keep native parse so save can rewrite the same tables.
+        unit["_native"] = parsed
+        units.append(unit)
+    project = {
+        "name": model.project_name(),
+        "code": model.project_code(),
+        "sourceName": path.name,
+        "sourcePath": str(path),
+        "priced": False,
+        "units": units,
+        "libraryName": "演示库",
+        "nativeMeta": native.get("metadata") or {},
+    }
+    return recalc(project)
+
+
+def _set_row_fields(table, match, updates):
+    if not table:
+        return
+    names = {f["name"] for f in table.get("schema") or []}
+    for row in table["rows"]:
+        if match(row):
+            for key, value in updates.items():
+                if key in names:
+                    row[key] = value
+            return
+
+
+def sync_native(project):
+    """Write edited business values back into cached native tables when present."""
+    for unit in project["units"]:
+        parsed = unit.get("_native")
+        if not parsed:
+            continue
+        bq = _native_rows(parsed, "FBFX", "BQItem")
+        for chapter in unit["chapters"]:
+            for item in chapter["items"]:
+                def match(row, item=item):
+                    return str(row.get("BQItemID")) == str(item["id"]) or (
+                        row.get("Code") == item["code"] and row.get("Description") == item["name"]
+                    )
+                updates = {
+                    "Code": item["code"],
+                    "Description": item["name"],
+                    "Spec": item.get("spec") or "",
+                    "Unit": item.get("unit") or "",
+                    "Quantity": float(item.get("qty") or 0),
+                    "Rate": float(item.get("rate") or 0),
+                    "Amount": float(item.get("amount") or 0),
+                }
+                _set_row_fields(bq, match, updates)
+        summary = _native_rows(parsed, "", "Summary")
+        fees = unit.get("fees") or {}
+        mapping = {"A": fees.get("section"), "B": fees.get("measure"), "C": fees.get("other"),
+                   "D": fees.get("pretax"), "E": fees.get("vat"), "F": fees.get("total")}
+        if summary:
+            for row in summary["rows"]:
+                code = row.get("CostCode")
+                if code in mapping and mapping[code] is not None and "Amount" in row:
+                    row["Amount"] = float(mapping[code])
+        resources = _native_rows(parsed, "", "Resource")
+        if resources:
+            by_code = {r["code"]: r for r in unit["resources"]}
+            for row in resources["rows"]:
+                res = by_code.get(row.get("Code"))
+                if res and "MarketRate" in row:
+                    row["MarketRate"] = float(res.get("price") or 0)
+
+
+def _tables_for_unit(unit) -> dict:
+    """Build a parsed-GSP-like structure for a unit created in this app."""
+    bq_fields = [_field("BQItemID", 2), _field("Code", 0), _field("Description", 0), _field("Spec", 0),
+                 _field("Unit", 0), _field("Quantity", 8), _field("Rate", 8), _field("Amount", 8),
+                 _field("BQItemTitleID", 2)]
+    rows = []
+    n = 1
+    for chapter in unit["chapters"]:
+        for item in chapter["items"]:
+            rows.append({
+                "BQItemID": n, "Code": item["code"], "Description": item["name"], "Spec": item.get("spec") or "",
+                "Unit": item.get("unit") or "", "Quantity": float(item.get("qty") or 0),
+                "Rate": float(item.get("rate") or 0), "Amount": float(item.get("amount") or 0),
+                "BQItemTitleID": 1,
+            })
+            n += 1
+    res_fields = [_field("ResID", 2), _field("Code", 0), _field("Description", 0), _field("Unit", 0),
+                  _field("MarketRate", 8)]
+    res_rows = [{"ResID": i, "Code": r["code"], "Description": r["name"], "Unit": r.get("unit") or "",
+                 "MarketRate": float(r.get("price") or 0)} for i, r in enumerate(unit["resources"], 1)]
+    sum_fields = [_field("SummaryID", 2), _field("CostCode", 0), _field("Description", 0), _field("Amount", 8),
+                  _field("CostRatio", 8)]
+    fees = unit.get("fees") or {}
+    sum_rows = [
+        {"SummaryID": 1, "CostCode": "A", "Description": "分部分项工程费", "Amount": fees.get("section") or 0, "CostRatio": 0},
+        {"SummaryID": 2, "CostCode": "B", "Description": "措施项目费", "Amount": fees.get("measure") or 0, "CostRatio": 0},
+        {"SummaryID": 3, "CostCode": "C", "Description": "其他项目费", "Amount": fees.get("other") or 0, "CostRatio": 0},
+        {"SummaryID": 4, "CostCode": "D", "Description": "税前工程造价", "Amount": fees.get("pretax") or 0, "CostRatio": 0},
+        {"SummaryID": 5, "CostCode": "E", "Description": "增值税", "Amount": fees.get("vat") or 0, "CostRatio": unit.get("vatRatio") or 9},
+        {"SummaryID": 6, "CostCode": "F", "Description": "单位工程造价", "Amount": fees.get("total") or 0, "CostRatio": 0},
+    ]
+    info_fields = [_field("Code", 0), _field("Content", 0), _field("Description", 0)]
+    return {
+        "tables": [
+            {"database": "BusinessDB", "namespace": "", "name": "ProjectInfo", "schema": info_fields,
+             "rows": [{"Code": "ProjName", "Content": unit["name"], "Description": "单位工程名称"}]},
+            {"database": "BusinessDB", "namespace": "FBFX", "name": "BQItem", "schema": bq_fields, "rows": rows},
+            {"database": "BusinessDB", "namespace": "", "name": "Resource", "schema": res_fields, "rows": res_rows},
+            {"database": "BusinessDB", "namespace": "", "name": "Summary", "schema": sum_fields, "rows": sum_rows},
+        ],
+        "errors": [],
+        "coverage": {"status": "complete"},
+    }
+
+
+def _bid_parsed(project) -> dict:
+    info_fields = [_field("Code", 0), _field("Content", 0), _field("Description", 0)]
+    node_fields = [_field("BidNodeID", 2), _field("PID", 2), _field("NodeType", 2),
+                   _field("NodeName", 0), _field("NodeCode", 0)]
+    nodes = [{"BidNodeID": 0, "PID": 0, "NodeType": 0, "NodeName": project["name"], "NodeCode": project.get("code") or ""}]
+    for i, unit in enumerate(project["units"], 1):
+        nodes.append({"BidNodeID": i, "PID": 0, "NodeType": 2, "NodeName": unit["name"], "NodeCode": str(i)})
+    return {
+        "tables": [
+            {"database": "BusinessDB", "namespace": "", "name": "ProjectInfo", "schema": info_fields,
+             "rows": [
+                 {"Code": "BidName", "Content": project["name"], "Description": "项目名称"},
+                 {"Code": "BidCode", "Content": project.get("code") or "", "Description": "项目编号"},
+             ]},
+            {"database": "BusinessDB", "namespace": "", "name": "BidNode", "schema": node_fields, "rows": nodes},
+        ],
+        "errors": [],
+        "coverage": {"status": "complete"},
+    }
+
+
+def save_gbq7(project, dest: Path, source: Path | None = None):
+    sync_native(project)
+    members = {}
+    if source and source.is_file() and zipfile.is_zipfile(source):
+        with zipfile.ZipFile(source, "r") as z:
+            for info in z.infolist():
+                if not info.is_dir():
+                    members[info.filename] = z.read(info)
+    members["GSPFiles/Bid.GSP"] = write_gsp(_bid_parsed(project))
+    for i, unit in enumerate(project["units"], 1):
+        member = unit.get("member") or ("GSPFiles/GBQ_%d.GSP" % i)
+        parsed = unit.get("_native") or _tables_for_unit(unit)
+        # Drop tables the writer cannot encode only if schema missing.
+        members[member] = write_gsp(parsed)
+        unit["member"] = member
+    overview = (
+        "[General]\r\nVersion=7\r\nSP=0\r\nRegion=\r\nDescription=%s\r\n"
+        "ProjectAmount=%s\r\nGBQFileType=1\r\n"
+        % (project["name"], project.get("total") or 0)
+    )
+    members["Overview.ini"] = overview.encode("utf-8")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    # Reopen and compare bill codes/quantities.
+    again = project_from_gbq7(dest)
+    before = [(it["code"], float(it["qty"] or 0)) for u in project["units"] for c in u["chapters"] for it in c["items"]]
+    after = [(it["code"], float(it["qty"] or 0)) for u in again["units"] for c in u["chapters"] for it in c["items"]]
+    if before != after:
+        raise GSPWriteError("写回后清单编码或工程量与保存前不一致")
+    return dest
+
+
+def public_project(project):
+    out = deepcopy(project)
+    for unit in out["units"]:
+        unit.pop("_native", None)
+    out.pop("sourcePath", None)
+    return out
+
+
+def find_item(project, unit_id, item_id):
+    for unit in project["units"]:
+        if unit["id"] != unit_id and unit["name"] != unit_id:
+            continue
+        for chapter in unit["chapters"]:
+            for item in chapter["items"]:
+                if str(item["id"]) == str(item_id):
+                    return unit, chapter, item
+    raise KeyError("未找到清单项")
+
+
+def mutate(project, library, action: dict):
+    kind = action.get("type")
+    if kind == "rename":
+        project["name"] = action.get("name") or project["name"]
+        project["code"] = action.get("code") or project.get("code") or ""
+    elif kind == "update_item":
+        unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
+        for key in ("code", "name", "spec", "unit", "qty", "rate"):
+            if key in action:
+                item[key] = action[key]
+        if "qty" in action:
+            for norm in item.get("norms") or []:
+                norm["qty"] = action["qty"]
+        project["priced"] = True
+    elif kind == "add_item":
+        unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
+        bill = action.get("bill") or {}
+        chapter_name = bill.get("chapter") or action.get("chapter")
+        chapter = None
+        if chapter_name:
+            chapter = next((c for c in unit["chapters"] if c["name"] == chapter_name), None)
+        elif action.get("chapterId"):
+            chapter = next((c for c in unit["chapters"] if c["id"] == action.get("chapterId")), None)
+        if chapter is None:
+            chapter = {"id": "C%d" % (len(unit["chapters"]) + 1), "name": chapter_name or "新分部", "items": []}
+            unit["chapters"].append(chapter)
+        item = {
+            "id": "I%d" % (sum(len(c["items"]) for c in unit["chapters"]) + 1),
+            "code": bill.get("code") or action.get("code") or "",
+            "name": bill.get("name") or action.get("name") or "新清单",
+            "spec": bill.get("spec") or "",
+            "unit": bill.get("unit") or "",
+            "qty": float(action.get("qty") or 0),
+            "rate": 0, "amount": 0, "norms": [],
+        }
+        chapter["items"].append(item)
+    elif kind == "delete_item":
+        unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
+        chapter["items"] = [x for x in chapter["items"] if x is not item]
+    elif kind == "apply_norm":
+        unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
+        norm = next(n for n in library["norms"] if n["code"] == action["normCode"])
+        apply_library_price(unit, library)
+        attach_norm(item, norm, library, float(item.get("qty") or 0))
+        project["priced"] = True
+    elif kind == "update_resource":
+        unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
+        for res in unit["resources"]:
+            if res["code"] == action["code"]:
+                res["price"] = float(action["price"])
+        project["priced"] = True
+    elif kind == "update_measure":
+        unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
+        for row in unit["measures"]:
+            if str(row["id"]) == str(action["id"]):
+                for key in ("name", "qty", "rate", "ratio"):
+                    if key in action:
+                        row[key] = action[key]
+        project["priced"] = True
+    elif kind == "update_other":
+        unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])
+        for row in unit["others"]:
+            if str(row["id"]) == str(action["id"]):
+                if "amount" in action:
+                    row["amount"] = float(action["amount"])
+                if "name" in action:
+                    row["name"] = action["name"]
+        project["priced"] = True
+    elif kind == "add_unit":
+        n = len(project["units"]) + 1
+        project["units"].append(_blank_unit(action.get("name") or ("单位工程%d" % n), "GSPFiles/GBQ_%d.GSP" % n))
+    else:
+        raise ValueError("不支持的操作: %s" % kind)
+    return recalc(project)
+
+
+def dump_project(project, path: Path):
+    path.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
+
+
+def load_project(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))

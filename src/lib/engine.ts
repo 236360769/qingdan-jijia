@@ -1,0 +1,59 @@
+import { spawn } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { cookies } from "next/headers";
+
+const ROOT = path.join(process.cwd(), "engine");
+
+export function refuseCrossSite(request: Request) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") {
+    return Response.json({ ok: false, error: "拒绝跨站写入" }, { status: 403 });
+  }
+  return null;
+}
+
+export async function sessionDir() {
+  const jar = await cookies();
+  let id = jar.get("gbq_session")?.value;
+  if (!id) {
+    id = crypto.randomUUID();
+  }
+  const dir = path.join("/tmp", "gbq7-sessions", id);
+  await mkdir(dir, { recursive: true });
+  return { id, dir };
+}
+
+export function runEngine(args: string[]) {
+  return new Promise<{ code: number; data: Record<string, unknown> }>((resolve, reject) => {
+    const child = spawn("python3", [path.join(ROOT, "cli.py"), ...args], {
+      cwd: ROOT,
+      env: { ...process.env, PYTHONPATH: ROOT },
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (chunk) => {
+      out += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      err += chunk.toString();
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      try {
+        const data = JSON.parse(out || "{}") as Record<string, unknown>;
+        resolve({ code: code ?? 1, data });
+      } catch {
+        reject(new Error(err || out || "计价引擎没有返回结果"));
+      }
+    });
+  });
+}
+
+export function withSessionCookie(response: Response, id: string) {
+  response.headers.append(
+    "Set-Cookie",
+    `gbq_session=${id}; Path=/; HttpOnly; SameSite=Lax`,
+  );
+  return response;
+}

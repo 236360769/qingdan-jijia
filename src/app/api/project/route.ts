@@ -1,0 +1,41 @@
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { refuseCrossSite, runEngine, sessionDir, withSessionCookie } from "@/lib/engine";
+
+export async function GET() {
+  const { id, dir } = await sessionDir();
+  const result = await runEngine(["get", "--session", dir]);
+  return withSessionCookie(Response.json(result.data, { status: result.code ? 400 : 200 }), id);
+}
+
+export async function POST(request: Request) {
+  const blocked = refuseCrossSite(request);
+  if (blocked) return blocked;
+  const { id, dir } = await sessionDir();
+  const contentType = request.headers.get("content-type") || "";
+  if (contentType.includes("multipart/form-data")) {
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) {
+      return withSessionCookie(Response.json({ ok: false, error: "请选择 .GBQ7 文件" }, { status: 400 }), id);
+    }
+    const dest = path.join(dir, "upload.GBQ7");
+    await writeFile(dest, Buffer.from(await file.arrayBuffer()));
+    const result = await runEngine(["open", "--session", dir, "--file", dest]);
+    return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
+  }
+  const body = (await request.json()) as { action?: string; name?: string; code?: string; mutate?: unknown };
+  if (body.action === "new") {
+    const result = await runEngine([
+      "new", "--session", dir, "--name", body.name || "新建工程", "--code", body.code || "GC-001",
+    ]);
+    return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
+  }
+  if (body.action === "mutate") {
+    const result = await runEngine([
+      "mutate", "--session", dir, "--action", JSON.stringify(body.mutate ?? {}),
+    ]);
+    return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
+  }
+  return withSessionCookie(Response.json({ ok: false, error: "未知操作" }, { status: 400 }), id);
+}

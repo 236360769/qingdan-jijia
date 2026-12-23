@@ -1,0 +1,70 @@
+# -*- coding: utf-8 -*-
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from export_book import export_workbooks
+from library import demo_library, import_library_xlsx, write_library_template
+from pricing import recalc
+from project_io import mutate, new_project, project_from_gbq7, save_gbq7
+
+
+class EngineTests(unittest.TestCase):
+    def test_demo_pricing(self):
+        lib = demo_library()
+        project = new_project("测试工程", "T-1")
+        unit = project["units"][0]
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": lib["bills"][1], "qty": 10,
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"])
+        self.assertEqual(next(c["name"] for c in project["units"][0]["chapters"] if c["items"]), "砌筑工程")
+        project = mutate(project, lib, {
+            "type": "apply_norm", "unitId": unit["id"], "itemId": item["id"], "normCode": "4-1",
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"])
+        # 1.25*135 + 5.24*48 + 0.236*320 = 168.75 + 251.52 + 75.52 = 495.79
+        self.assertAlmostEqual(item["norms"][0]["rate"], 495.79, places=2)
+        self.assertAlmostEqual(item["amount"], 4957.90, places=2)
+        self.assertGreater(project["total"], item["amount"])
+
+    def test_library_import_rejects_duplicate(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "lib.xlsx"
+            write_library_template(path)
+            lib = import_library_xlsx(path)
+            self.assertEqual(lib["bills"][0]["code"], "010101001")
+            import openpyxl
+            wb = openpyxl.load_workbook(path)
+            wb["清单库"].append(["010101001", "重复", "m2", "", ""])
+            wb.save(path)
+            with self.assertRaises(ValueError):
+                import_library_xlsx(path)
+
+    def test_gbq7_round_trip(self):
+        lib = demo_library()
+        project = new_project("回环工程", "R-1")
+        unit = project["units"][0]
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": lib["bills"][0], "qty": 20,
+        })
+        item = project["units"][0]["chapters"][0]["items"][0]
+        project = mutate(project, lib, {
+            "type": "apply_norm", "unitId": unit["id"], "itemId": item["id"], "normCode": "1-1",
+        })
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "out.GBQ7"
+            save_gbq7(project, dest)
+            again = project_from_gbq7(dest)
+            got = again["units"][0]["chapters"][0]["items"][0]
+            self.assertEqual(got["code"], "010101001")
+            self.assertAlmostEqual(float(got["qty"]), 20)
+            report, data = export_workbooks(project, Path(td))
+            self.assertTrue(report.exists() and data.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
