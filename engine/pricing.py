@@ -24,7 +24,6 @@ def resource_index(project):
 
 
 def norm_rate(norm, resources_by_code):
-    total = 0.0
     labor = material = machine = 0.0
     for line in norm.get("resources") or []:
         res = resources_by_code.get(line["code"]) or {}
@@ -38,8 +37,8 @@ def norm_rate(norm, resources_by_code):
             machine += amount
         else:
             material += amount
-        total += amount
-    return money(total), money(labor), money(material), money(machine)
+    labor, material, machine = money(labor), money(material), money(machine)
+    return money(labor + material + machine), labor, material, machine
 
 
 def recalc_unit(unit):
@@ -100,6 +99,19 @@ def recalc_unit(unit):
         if row.get("safe"):
             safe_amount += row["amount"]
         measure_amount += row["amount"]
+
+    title = None
+    title_sum = 0.0
+    for row in unit["measures"]:
+        if row.get("kind") == "title":
+            if title is not None:
+                title["amount"] = money(title_sum)
+            title = row
+            title_sum = 0.0
+        elif title is not None:
+            title_sum += qty(row.get("amount"))
+    if title is not None:
+        title["amount"] = money(title_sum)
 
     other_amount = 0.0
     for row in unit["others"]:

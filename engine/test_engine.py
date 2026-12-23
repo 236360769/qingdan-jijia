@@ -261,6 +261,13 @@ class EngineTests(unittest.TestCase):
             self.assertAlmostEqual(got["norms"][0]["resources"][0]["usage"], 0.054, places=4)
             self.assertAlmostEqual(got["amount"], item["amount"], places=2)
 
+        landscape = Path("/tmp/gbq-samples/rar/丽江翔鹭文旅项目（翔鹭水岸社区）- A1-B-1样板区室外景观、室外水电管网工程、室外绿化工程-工程量清单.GBQ6")
+        opened_titles = project_from_gbq7(landscape)
+        title = next(row for row in opened_titles["units"][0]["measures"] if row["kind"] == "title")
+        self.assertEqual(title["style"], "")
+        counts = [sum(len(chapter["items"]) for chapter in unit["chapters"]) for unit in opened_titles["units"]]
+        self.assertEqual(counts, [12, 15, 29, 49])
+
         opened = project_from_gbq7(Path("/tmp/gbq-samples/round20.GBQ6"))
         unit = opened["units"][0]
         bill = next(it for c in unit["chapters"] for it in c["items"])
@@ -290,6 +297,37 @@ class EngineTests(unittest.TestCase):
             got = imported["units"][0]["chapters"][0]["items"][0]
             self.assertEqual(got["code"], "031001006008")
             self.assertEqual(got["qty"], 0)
+
+    def test_rounded_quota_matches_bill_and_measure_title(self):
+        lib = demo_library()
+        project = new_project("取整工程", "R-2")
+        unit = project["units"][0]
+        project = mutate(project, lib, {
+            "type": "add_item", "unitId": unit["id"], "chapterId": unit["chapters"][0]["id"],
+            "bill": lib["bills"][0], "qty": 100,
+        })
+        item = project["units"][0]["chapters"][0]["items"][0]
+        project = mutate(project, lib, {
+            "type": "apply_norm", "unitId": unit["id"], "itemId": item["id"], "normCode": "1-1",
+        })
+        item = project["units"][0]["chapters"][0]["items"][0]
+        # 0.045*135 = 6.075 → 6.08，0.002*28 = 0.056 → 0.06，综合单价按分项合计 6.14
+        self.assertAlmostEqual(item["norms"][0]["rate"], 6.14, places=2)
+        self.assertAlmostEqual(item["norms"][0]["amount"], 614.00, places=2)
+        self.assertAlmostEqual(item["rate"], 6.14, places=2)
+        self.assertAlmostEqual(item["amount"], 614.00, places=2)
+        self.assertAlmostEqual(item["labor"], 608.00, places=2)
+        self.assertAlmostEqual(item["machine"], 6.00, places=2)
+
+        unit = project["units"][0]
+        project = mutate(project, lib, {
+            "type": "update_measure", "unitId": unit["id"], "id": "M2", "rate": 100,
+        })
+        measures = {row["id"]: row for row in project["units"][0]["measures"]}
+        self.assertAlmostEqual(measures["M1"]["amount"], 21.49, places=2)
+        self.assertAlmostEqual(measures["M2"]["amount"], 100.00, places=2)
+        self.assertAlmostEqual(measures["M0"]["amount"], 121.49, places=2)
+        self.assertAlmostEqual(project["units"][0]["fees"]["measure"], 121.49, places=2)
 
 
 if __name__ == "__main__":

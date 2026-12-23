@@ -136,7 +136,11 @@ export function Workbench() {
     form.set("file", file);
     try {
       const res = await fetch(url, { method: "POST", body: form });
-      await apply(await res.json());
+      const data = await res.json();
+      await apply(data);
+      if (data.ok && url === "/api/library" && data.library?.name) {
+        setNotice(`已导入定额库 ${data.library.name}`);
+      }
     } catch {
       setError("上传失败");
     } finally {
@@ -273,9 +277,9 @@ export function Workbench() {
                         <tr key={row.id} className={row.kind === "title" ? "bg-[#f4f7fa] font-medium" : ""}>
                           <td className="border border-[#e4ebf2] px-2 py-1">{row.code}</td>
                           <td className="border border-[#e4ebf2] px-2 py-1">{row.name}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{row.style === "rate" ? <input key={`${row.id}-ratio-${row.ratio}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.ratio} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, ratio: Number(e.target.value) } })} /> : ""}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{row.style === "qty" ? <input key={`${row.id}-qty-${row.qty}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.qty} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, qty: Number(e.target.value) } })} /> : ""}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{row.style === "qty" ? <input key={`${row.id}-rate-${row.rate}`} className="h-6 w-20 border border-[#d5dee8] px-1" defaultValue={row.rate} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, rate: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "rate" ? <input key={`${row.id}-ratio-${row.ratio}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.ratio} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, ratio: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "qty" ? <input key={`${row.id}-qty-${row.qty}`} className="h-6 w-16 border border-[#d5dee8] px-1" defaultValue={row.qty} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, qty: Number(e.target.value) } })} /> : ""}</td>
+                          <td className="border border-[#e4ebf2] px-2 py-1">{row.kind !== "title" && row.style === "qty" ? <input key={`${row.id}-rate-${row.rate}`} className="h-6 w-20 border border-[#d5dee8] px-1" defaultValue={row.rate} onBlur={(e) => post({ action: "mutate", mutate: { type: "update_measure", unitId: unit.id, id: row.id, rate: Number(e.target.value) } })} /> : ""}</td>
                           <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(row.amount)}</td>
                         </tr>
                       ))}

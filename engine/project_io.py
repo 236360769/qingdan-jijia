@@ -181,7 +181,7 @@ def project_from_gbq7(path: Path) -> dict:
                 "kind": "title" if m.get("kind") == "title" else "item",
                 "code": m.get("code") or "",
                 "name": m.get("name") or "",
-                "style": "rate" if m.get("esti_style") == 1 else "qty",
+                "style": "" if m.get("kind") == "title" else ("rate" if m.get("esti_style") == 1 else "qty"),
                 "base": "A",
                 "ratio": float(m.get("rate") or 0),
                 "qty": float(m.get("quantity") or 0),
