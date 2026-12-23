@@ -21,12 +21,18 @@ export async function POST(request: Request) {
       },
     }), id);
   }
-  const out = path.join(dir, "export");
+  const out = path.resolve(dir, "export");
+  if (!out.startsWith(dir + path.sep)) {
+    return withSessionCookie(Response.json({ ok: false, error: "导出目录无效" }, { status: 400 }), id);
+  }
   const result = await runEngine(["export", "--session", dir, "--out", out]);
   if (!result.data.ok) {
     return withSessionCookie(Response.json(result.data, { status: 400 }), id);
   }
-  const filePath = body.kind === "data" ? String(result.data.data) : String(result.data.report);
+  const filePath = path.resolve(out, body.kind === "data" ? "data.xlsx" : "report.xlsx");
+  if (!filePath.startsWith(out + path.sep)) {
+    return withSessionCookie(Response.json({ ok: false, error: "导出文件无效" }, { status: 400 }), id);
+  }
   const bytes = await readFile(filePath);
   const filename = body.kind === "data" ? "boq-data.xlsx" : "boq-report.xlsx";
   return withSessionCookie(new Response(bytes, {

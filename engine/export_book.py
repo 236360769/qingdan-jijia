@@ -42,9 +42,17 @@ def _write_table(ws, start, headers, rows):
     return start + 1 + len(rows)
 
 
+def _inside(out_dir: Path, name: str) -> Path:
+    root = out_dir.resolve()
+    target = (root / name).resolve()
+    if target.parent != root:
+        raise ValueError("导出路径超出当前工程目录")
+    return target
+
+
 def export_workbooks(project, out_dir: Path):
+    out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = project.get("name") or "工程"
     report = Workbook()
     report.remove(report.active)
     cover = _sheet(report, "表B.1.1 招标工程量清单封面")
@@ -143,8 +151,8 @@ def export_workbooks(project, out_dir: Path):
             res_sheet.append([uname, res["code"], res["name"], res.get("spec") or "", res.get("unit") or "",
                               res.get("kind") or "", res.get("price") or 0])
 
-    report_path = out_dir / ("%s-招标工程量清单(报表式).xlsx" % stem)
-    data_path = out_dir / ("%s-工程量清单数据.xlsx" % stem)
+    report_path = _inside(out_dir, "report.xlsx")
+    data_path = _inside(out_dir, "data.xlsx")
     report.save(report_path)
     data.save(data_path)
     return report_path, data_path

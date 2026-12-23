@@ -46,7 +46,16 @@ def _blank_unit(name, member):
     }
 
 
+def safe_label(value, fallback):
+    text = str(value or "").replace("\\", " ").replace("/", " ")
+    text = "".join(ch for ch in text if ch.isprintable())
+    text = " ".join(text.replace("..", " ").split())
+    return (text or fallback)[:80]
+
+
 def new_project(name="新建工程", code="GC-001"):
+    name = safe_label(name, "新建工程")
+    code = safe_label(code, "GC-001")
     unit = _blank_unit("建筑工程", "GSPFiles/GBQ_1.GSP")
     chapter = {"id": "C1", "name": "土石方工程", "items": []}
     unit["chapters"].append(chapter)
@@ -155,8 +164,8 @@ def project_from_gbq7(path: Path) -> dict:
         unit["_native"] = parsed
         units.append(unit)
     project = {
-        "name": model.project_name(),
-        "code": model.project_code(),
+        "name": safe_label(model.project_name(), "未命名工程"),
+        "code": safe_label(model.project_code(), ""),
         "sourceName": path.name,
         "sourcePath": str(path),
         "priced": False,
@@ -342,8 +351,8 @@ def find_item(project, unit_id, item_id):
 def mutate(project, library, action: dict):
     kind = action.get("type")
     if kind == "rename":
-        project["name"] = action.get("name") or project["name"]
-        project["code"] = action.get("code") or project.get("code") or ""
+        project["name"] = safe_label(action.get("name") or project["name"], project["name"])
+        project["code"] = safe_label(action.get("code") or project.get("code") or "", project.get("code") or "")
     elif kind == "update_item":
         unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
         for key in ("code", "name", "spec", "unit", "qty", "rate"):

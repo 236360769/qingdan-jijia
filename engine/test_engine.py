@@ -43,6 +43,17 @@ class EngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 import_library_xlsx(path)
 
+    def test_export_stays_in_output_dir(self):
+        project = new_project("../outside/escape", "T-2")
+        self.assertNotIn("..", project["name"])
+        self.assertNotIn("/", project["name"])
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "export"
+            report, data = export_workbooks(project, out)
+            self.assertEqual(report.parent.resolve(), out.resolve())
+            self.assertEqual(data.parent.resolve(), out.resolve())
+            self.assertTrue(report.is_file() and data.is_file())
+
     def test_gbq7_round_trip(self):
         lib = demo_library()
         project = new_project("回环工程", "R-1")
