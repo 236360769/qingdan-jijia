@@ -4,6 +4,19 @@ import path from "node:path";
 import { cookies } from "next/headers";
 
 const ROOT = path.join(process.cwd(), "engine");
+const SESSION_ROOT = path.resolve("/tmp", "gbq7-sessions");
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export const MAX_GBQ7_BYTES = 80 * 1024 * 1024;
+export const MAX_LIBRARY_BYTES = 20 * 1024 * 1024;
+
+export function uploadTooLarge(request: Request, file: File, limit: number) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (file.size > limit || (declared > 0 && declared > limit + 1024 * 1024)) {
+    return true;
+  }
+  return false;
+}
 
 export function refuseCrossSite(request: Request) {
   const site = request.headers.get("sec-fetch-site");
@@ -15,11 +28,12 @@ export function refuseCrossSite(request: Request) {
 
 export async function sessionDir() {
   const jar = await cookies();
-  let id = jar.get("gbq_session")?.value;
-  if (!id) {
-    id = crypto.randomUUID();
+  const raw = jar.get("gbq_session")?.value || "";
+  const id = SESSION_ID.test(raw) ? raw : crypto.randomUUID();
+  const dir = path.resolve(SESSION_ROOT, id);
+  if (dir !== path.join(SESSION_ROOT, id) || !dir.startsWith(SESSION_ROOT + path.sep)) {
+    throw new Error("会话目录无效");
   }
-  const dir = path.join("/tmp", "gbq7-sessions", id);
   await mkdir(dir, { recursive: true });
   return { id, dir };
 }

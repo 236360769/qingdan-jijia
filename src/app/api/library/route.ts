@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { refuseCrossSite, runEngine, sessionDir, withSessionCookie } from "@/lib/engine";
+import { MAX_LIBRARY_BYTES, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
 
 export async function POST(request: Request) {
   const blocked = refuseCrossSite(request);
@@ -11,7 +11,13 @@ export async function POST(request: Request) {
   if (!(file instanceof File)) {
     return withSessionCookie(Response.json({ ok: false, error: "请选择清单定额库 Excel" }, { status: 400 }), id);
   }
-  const dest = path.join(dir, "library.xlsx");
+  if (uploadTooLarge(request, file, MAX_LIBRARY_BYTES)) {
+    return withSessionCookie(Response.json({ ok: false, error: "清单定额库超过 20 MB" }, { status: 413 }), id);
+  }
+  const dest = path.resolve(dir, "library.xlsx");
+  if (!dest.startsWith(dir + path.sep)) {
+    return withSessionCookie(Response.json({ ok: false, error: "上传路径无效" }, { status: 400 }), id);
+  }
   await writeFile(dest, Buffer.from(await file.arrayBuffer()));
   const result = await runEngine(["import-library", "--session", dir, "--file", dest]);
   return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);

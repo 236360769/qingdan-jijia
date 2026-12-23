@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { refuseCrossSite, runEngine, sessionDir, withSessionCookie } from "@/lib/engine";
+import { MAX_GBQ7_BYTES, refuseCrossSite, runEngine, sessionDir, uploadTooLarge, withSessionCookie } from "@/lib/engine";
 
 export async function GET() {
   const { id, dir } = await sessionDir();
@@ -19,7 +19,13 @@ export async function POST(request: Request) {
     if (!(file instanceof File)) {
       return withSessionCookie(Response.json({ ok: false, error: "请选择 .GBQ7 文件" }, { status: 400 }), id);
     }
-    const dest = path.join(dir, "upload.GBQ7");
+    if (uploadTooLarge(request, file, MAX_GBQ7_BYTES)) {
+      return withSessionCookie(Response.json({ ok: false, error: "GBQ7 文件超过 80 MB" }, { status: 413 }), id);
+    }
+    const dest = path.resolve(dir, "upload.GBQ7");
+    if (!dest.startsWith(dir + path.sep)) {
+      return withSessionCookie(Response.json({ ok: false, error: "上传路径无效" }, { status: 400 }), id);
+    }
     await writeFile(dest, Buffer.from(await file.arrayBuffer()));
     const result = await runEngine(["open", "--session", dir, "--file", dest]);
     return withSessionCookie(Response.json(result.data, { status: result.data.ok ? 200 : 400 }), id);
