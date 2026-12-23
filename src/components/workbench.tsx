@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 type Resource = { code: string; name: string; spec?: string; unit?: string; price: number; kind?: string; qty?: number; amount?: number };
-type Norm = { id: string; code: string; name: string; unit?: string; qty: number; rate: number; amount: number; resources: { code: string; usage: number }[] };
+type Norm = { id: string; code: string; name: string; unit?: string; qty: number; rate: number; amount: number; conversion?: string; resources: { code: string; usage: number }[] };
 type Item = {
   id: string; code: string; name: string; spec: string; unit: string; qty: number; rate: number; amount: number; norms: Norm[];
   labor?: number; material?: number; machine?: number; overhead?: number; profit?: number;
@@ -22,7 +22,7 @@ type Project = {
   name: string; code: string; total: number; priced: boolean; libraryName: string; format?: string;
   units: Unit[]; checks?: Check[]; resources?: Resource[];
 };
-type Library = { name: string; demo: boolean; bills: { code: string; name: string; unit: string; spec: string; chapter: string }[]; norms: { code: string; name: string; unit: string; chapter: string }[] };
+type Library = { name: string; demo: boolean; bills: { code: string; name: string; unit: string; spec: string; chapter: string }[]; norms: { code: string; name: string; unit: string; chapter: string }[]; resources?: Resource[] };
 
 const tabs = ["分部分项", "措施项目", "其他项目", "人材机汇总", "费用汇总", "项目人材机", "编制检查"] as const;
 
@@ -388,7 +388,7 @@ export function Workbench() {
             </div>
 
             {tab === "分部分项" && item && unit && (
-              <div className="max-h-44 overflow-auto border-t border-[#c5d0dc] bg-white px-2 py-1.5">
+              <div className="max-h-56 overflow-auto border-t border-[#c5d0dc] bg-white px-2 py-1.5">
                 <div className="mb-1 font-medium">单价构成 · {item.code} {item.name}</div>
                 <div className="mb-1 flex flex-wrap gap-3 text-slate-600">
                   <span>人工 {money(item.labor)}</span>
@@ -399,20 +399,11 @@ export function Workbench() {
                   <span>综合单价 {money(item.rate)}</span>
                 </div>
                 {item.norms.length === 0 ? <div className="text-slate-500">尚未套定额。综合单价 {money(item.rate)}，合价 {money(item.amount)}。</div> : (
-                  <table className="w-full border-collapse">
-                    <thead><tr>{["定额", "含量人材机", "工程量", "单价", "合价"].map((h) => <th key={h} className="border border-[#e4ebf2] px-2 py-1 text-left">{h}</th>)}</tr></thead>
-                    <tbody>
-                      {item.norms.map((norm) => (
-                        <tr key={norm.id}>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{norm.code} {norm.name}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{norm.resources.map((r) => `${r.code}×${r.usage}`).join("，")}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1">{norm.qty}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(norm.rate)}</td>
-                          <td className="border border-[#e4ebf2] px-2 py-1 text-right">{money(norm.amount)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <div className="space-y-2">
+                    {item.norms.map((norm) => (
+                      <NormEditor key={norm.id} norm={norm} resources={[...(unit.resources || []), ...(library?.resources || [])]} busy={busy} onDelete={() => post({ action: "mutate", mutate: { type: "delete_norm", unitId: unit.id, itemId: item.id, normId: norm.id } })} onConvert={(factors) => post({ action: "mutate", mutate: { type: "convert_norm", unitId: unit.id, itemId: item.id, normId: norm.id, ...factors } })} onReplace={(fromCode, toCode) => post({ action: "mutate", mutate: { type: "replace_norm_resource", unitId: unit.id, itemId: item.id, normId: norm.id, fromCode, toCode } })} />
+                    ))}
+                  </div>
                 )}
               </div>
             )}
@@ -458,6 +449,52 @@ function RateField({ label, value, onSave }: { label: string; value: number; onS
       {label}
       <input key={value} className="mt-1 h-7 w-full rounded border border-[#c5d0dc] px-2" defaultValue={value} onBlur={(e) => onSave(Number(e.target.value))} />
     </label>
+  );
+}
+
+function NormEditor({ norm, resources, busy, onDelete, onConvert, onReplace }: {
+  norm: Norm; resources: Resource[]; busy: boolean;
+  onDelete: () => void;
+  onConvert: (factors: { laborFactor: number; materialFactor: number; machineFactor: number }) => void;
+  onReplace: (fromCode: string, toCode: string) => void;
+}) {
+  const [labor, setLabor] = useState("1");
+  const [material, setMaterial] = useState("1");
+  const [machine, setMachine] = useState("1");
+  const [fromCode, setFromCode] = useState(norm.resources[0]?.code || "");
+  const [toCode, setToCode] = useState("");
+  const choices = Array.from(new Map(resources.filter((row) => row.code).map((row) => [row.code, row])).values());
+  return (
+    <div className="rounded border border-[#e4ebf2] p-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">{norm.code} {norm.name}</span>
+        <span>工程量 {norm.qty}</span>
+        <span>单价 {money(norm.rate)}</span>
+        <span>合价 {money(norm.amount)}</span>
+        <button className="h-6 rounded border border-[#c5d0dc] px-2" disabled={busy} onClick={onDelete}>删除定额</button>
+      </div>
+      {norm.conversion && <div className="mt-1 text-[11px] text-[#1a4f86]">换算：{norm.conversion}</div>}
+      <div className="mt-1 text-slate-600">{norm.resources.map((row) => `${row.code}×${row.usage}`).join("，")}</div>
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        <span>系数</span>
+        <label>人工 <input className="h-6 w-14 border border-[#d5dee8] px-1" value={labor} onChange={(e) => setLabor(e.target.value)} /></label>
+        <label>材料 <input className="h-6 w-14 border border-[#d5dee8] px-1" value={material} onChange={(e) => setMaterial(e.target.value)} /></label>
+        <label>机械 <input className="h-6 w-14 border border-[#d5dee8] px-1" value={machine} onChange={(e) => setMachine(e.target.value)} /></label>
+        <button className="h-6 rounded border border-[#c5d0dc] px-2" disabled={busy} onClick={() => onConvert({ laborFactor: Number(labor), materialFactor: Number(material), machineFactor: Number(machine) })}>换算</button>
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-1">
+        <span>替换</span>
+        <select className="h-6 rounded border border-[#d5dee8] bg-white" value={fromCode} onChange={(e) => setFromCode(e.target.value)}>
+          {norm.resources.map((row) => <option key={row.code} value={row.code}>{row.code}</option>)}
+        </select>
+        <span>为</span>
+        <select className="h-6 max-w-48 rounded border border-[#d5dee8] bg-white" value={toCode} onChange={(e) => setToCode(e.target.value)}>
+          <option value="">选择人材机</option>
+          {choices.map((row) => <option key={row.code} value={row.code}>{row.code} {row.name}</option>)}
+        </select>
+        <button className="h-6 rounded border border-[#c5d0dc] px-2" disabled={busy || !toCode} onClick={() => onReplace(fromCode, toCode)}>替换</button>
+      </div>
+    </div>
   );
 }
 

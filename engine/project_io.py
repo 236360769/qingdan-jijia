@@ -474,6 +474,68 @@ def reuse_pricing(project, source, item_id=None, unit_id=None):
     return recalc(project)
 
 
+def _norm_of(item, norm_id):
+    for norm in item.get("norms") or []:
+        if str(norm.get("id")) == str(norm_id):
+            return norm
+    raise ValueError("未找到定额")
+
+
+def _resource_kind(unit, code):
+    for res in unit.get("resources") or []:
+        if res.get("code") == code:
+            return res.get("kind") or "材料"
+    return "材料"
+
+
+def _append_conversion(norm, text):
+    current = (norm.get("conversion") or "").strip()
+    norm["conversion"] = ("%s；%s" % (current, text)).strip("；") if current else text
+
+
+def _convert_norm(unit, item, action):
+    norm = _norm_of(item, action.get("normId"))
+    factors = {
+        "人工": float(action.get("laborFactor") if action.get("laborFactor") not in (None, "") else 1),
+        "材料": float(action.get("materialFactor") if action.get("materialFactor") not in (None, "") else 1),
+        "机械": float(action.get("machineFactor") if action.get("machineFactor") not in (None, "") else 1),
+    }
+    if any(value <= 0 for value in factors.values()):
+        raise ValueError("换算系数必须大于 0")
+    changed = []
+    for line in norm.get("resources") or []:
+        kind_name = _resource_kind(unit, line.get("code"))
+        factor = factors.get(kind_name, 1)
+        if factor == 1:
+            continue
+        line["usage"] = round(float(line.get("usage") or 0) * factor, 6)
+        changed.append(kind_name)
+    if not changed:
+        raise ValueError("系数都是 1，含量没有变化")
+    labels = {"人工": "人工", "材料": "材料", "机械": "机械"}
+    note = "，".join("%s×%g" % (labels[name], factors[name]) for name in ("人工", "材料", "机械") if factors[name] != 1)
+    _append_conversion(norm, note)
+
+
+def _replace_norm_resource(unit, item, library, action):
+    norm = _norm_of(item, action.get("normId"))
+    source = str(action.get("fromCode") or "")
+    target = str(action.get("toCode") or "")
+    if not source or not target or source == target:
+        raise ValueError("请选择要替换的人材机和替换后的人材机")
+    line = next((row for row in norm.get("resources") or [] if row.get("code") == source), None)
+    if line is None:
+        raise ValueError("这条定额里没有 %s" % source)
+    known = {res["code"]: res for res in unit.get("resources") or []}
+    if target not in known:
+        incoming = next((res for res in (library.get("resources") or []) if res["code"] == target), None)
+        if incoming is None:
+            raise ValueError("人材机库中没有 %s" % target)
+        unit.setdefault("resources", []).append(deepcopy(incoming))
+    line["code"] = target
+    _append_conversion(norm, "%s换%s" % (source, target))
+
+
 def find_item(project, unit_id, item_id):
     for unit in project["units"]:
         if unit["id"] != unit_id and unit["name"] != unit_id:
@@ -529,6 +591,26 @@ def mutate(project, library, action: dict):
         norm = next(n for n in library["norms"] if n["code"] == action["normCode"])
         apply_library_price(unit, library)
         attach_norm(item, norm, library, float(item.get("qty") or 0))
+        project["priced"] = True
+    elif kind == "delete_norm":
+        unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
+        before = len(item.get("norms") or [])
+        item["norms"] = [norm for norm in item.get("norms") or [] if str(norm.get("id")) != str(action.get("normId"))]
+        if len(item["norms"]) == before:
+            raise ValueError("未找到定额")
+        if not item["norms"]:
+            item["rate"] = 0
+            item["amount"] = 0
+            for key in ("labor", "material", "machine", "overhead", "profit"):
+                item[key] = 0
+        project["priced"] = True
+    elif kind == "convert_norm":
+        unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
+        _convert_norm(unit, item, action)
+        project["priced"] = True
+    elif kind == "replace_norm_resource":
+        unit, chapter, item = find_item(project, action["unitId"], action["itemId"])
+        _replace_norm_resource(unit, item, library, action)
         project["priced"] = True
     elif kind == "update_resource":
         unit = next(u for u in project["units"] if u["id"] == action["unitId"] or u["name"] == action["unitId"])

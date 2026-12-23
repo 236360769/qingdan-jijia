@@ -106,6 +106,33 @@ class EngineTests(unittest.TestCase):
         self.assertAlmostEqual(item["overhead"], 168.75, places=2)
         self.assertAlmostEqual(item["profit"], 84.38, places=2)
         self.assertAlmostEqual(item["amount"], 5211.02, places=2)
+        project = mutate(project, lib, {
+            "type": "convert_norm", "unitId": unit["id"], "itemId": item["id"],
+            "normId": item["norms"][0]["id"], "laborFactor": 1.2,
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == first["id"])
+        self.assertAlmostEqual(item["norms"][0]["resources"][0]["usage"], 1.5, places=4)
+        self.assertAlmostEqual(item["amount"], 5599.15, places=2)
+        self.assertIn("人工×1.2", item["norms"][0]["conversion"])
+        project = mutate(project, lib, {
+            "type": "replace_norm_resource", "unitId": unit["id"], "itemId": item["id"],
+            "normId": item["norms"][0]["id"], "fromCode": "C002", "toCode": "C003",
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == first["id"])
+        codes = [row["code"] for row in item["norms"][0]["resources"]]
+        self.assertNotIn("C002", codes)
+        self.assertIn("C003", codes)
+        self.assertAlmostEqual(item["amount"], 5941.35, places=2)
+        project = mutate(project, lib, {
+            "type": "delete_norm", "unitId": unit["id"], "itemId": item["id"], "normId": item["norms"][0]["id"],
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == first["id"])
+        self.assertEqual(item["norms"], [])
+        self.assertAlmostEqual(item["amount"], 0, places=2)
+        project = mutate(project, lib, {
+            "type": "apply_norm", "unitId": unit["id"], "itemId": item["id"], "normCode": "4-1",
+        })
+        item = next(it for c in project["units"][0]["chapters"] for it in c["items"] if it["id"] == first["id"])
         kinds = {row["kind"] for row in project_checks(project)}
         self.assertNotIn("未组价", kinds)
 
